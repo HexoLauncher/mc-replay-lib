@@ -1,0 +1,28 @@
+{
+  "keyframes": [
+    {
+      "output_ms": 0,
+      "replay_ms": 1000,
+      "pose": {
+        "position": [-56, 95, -16],
+        "rotation": [-0.377, 0, 0, 0.926],
+        "fov_deg": 50
+      },
+      "position_out": [-52, 95, -16],
+      "fov_out": 50,
+      "replay_out_ms": 1200
+    },
+    {
+      "output_ms": 1000,
+      "replay_ms": 8500,
+      "pose": {
+        "position": [-48, 90, -24],
+        "rotation": [-0.377, 0, 0, 0.926],
+        "fov_deg": 45
+      },
+      "position_in": [-48, 90, -20],
+      "fov_in": 45,
+      "replay_in_ms": 8000
+    }
+  ]
+}

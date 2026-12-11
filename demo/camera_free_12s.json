@@ -1,0 +1,39 @@
+{
+  "keyframes": [
+    {
+      "output_ms": 0,
+      "replay_ms": 1000,
+      "pose": {
+        "position": [-56, 95, -16],
+        "rotation": [-0.377, 0, 0, 0.926],
+        "fov_deg": 50
+      },
+      "position_out": [-50, 96, -13],
+      "replay_out_ms": 1800
+    },
+    {
+      "output_ms": 6000,
+      "replay_ms": 4500,
+      "pose": {
+        "position": [-40, 91, -19],
+        "rotation": [-0.377, 0, 0, 0.926],
+        "fov_deg": 46
+      },
+      "position_in": [-44, 93, -16],
+      "position_out": [-38, 90, -23],
+      "replay_in_ms": 4000,
+      "replay_out_ms": 5200
+    },
+    {
+      "output_ms": 12000,
+      "replay_ms": 8500,
+      "pose": {
+        "position": [-48, 90, -24],
+        "rotation": [-0.377, 0, 0, 0.926],
+        "fov_deg": 45
+      },
+      "position_in": [-44, 90, -25],
+      "replay_in_ms": 7900
+    }
+  ]
+}

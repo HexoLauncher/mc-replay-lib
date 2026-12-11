@@ -1,0 +1,18 @@
+{
+  "keyframes": [
+    {
+      "output_ms": 0,
+      "replay_ms": 1000,
+      "pose": { "yaw": 25, "pitch": 38, "zoom": 1.25 },
+      "yaw_out": 45,
+      "pitch_out": 45
+    },
+    {
+      "output_ms": 1000,
+      "replay_ms": 8500,
+      "pose": { "yaw": 110, "pitch": 45, "zoom": 1.35 },
+      "yaw_in": 88,
+      "pitch_in": 47
+    }
+  ]
+}

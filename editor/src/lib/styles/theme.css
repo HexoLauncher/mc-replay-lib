@@ -1,0 +1,144 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme) prefix(mcr);
+@import "tailwindcss/utilities.css" layer(utilities) prefix(mcr);
+@import "./editor.css" layer(components);
+
+@theme {
+  --font-sans: 'Inter', 'Segoe UI', 'Noto Sans TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  --font-mono: Consolas, 'Cascadia Mono', ui-monospace, monospace;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 11px;
+  --radius-xl: 15px;
+}
+
+@theme inline {
+  --color-background: var(--mcr-background);
+  --color-foreground: var(--mcr-foreground);
+  --color-card: var(--mcr-card);
+  --color-card-foreground: var(--mcr-card-foreground);
+  --color-popover: var(--mcr-popover);
+  --color-popover-foreground: var(--mcr-popover-foreground);
+  --color-primary: var(--mcr-primary);
+  --color-primary-hover: var(--mcr-primary-hover);
+  --color-primary-active: var(--mcr-primary-active);
+  --color-primary-soft: var(--mcr-primary-soft);
+  --color-primary-foreground: var(--mcr-primary-foreground);
+  --color-secondary: var(--mcr-secondary);
+  --color-secondary-hover: var(--mcr-secondary-hover);
+  --color-secondary-active: var(--mcr-secondary-active);
+  --color-secondary-foreground: var(--mcr-secondary-foreground);
+  --color-muted: var(--mcr-muted);
+  --color-muted-foreground: var(--mcr-muted-foreground);
+  --color-faint: var(--mcr-faint);
+  --color-accent: var(--mcr-accent);
+  --color-accent-foreground: var(--mcr-accent-foreground);
+  --color-destructive: var(--mcr-destructive);
+  --color-destructive-foreground: var(--mcr-destructive-foreground);
+  --color-warning: var(--mcr-warning);
+  --color-border: var(--mcr-border);
+  --color-border-strong: var(--mcr-border-strong);
+  --color-input: var(--mcr-input);
+  --color-ring: var(--mcr-ring);
+  --color-row: var(--mcr-surface-row);
+}
+
+@layer base {
+  .mcr-editor {
+    --mcr-background: #251d20;
+    --mcr-foreground: #e8e8e8;
+    --mcr-card: #2e272a;
+    --mcr-card-foreground: #e8e8e8;
+    --mcr-popover: #2d2528;
+    --mcr-popover-foreground: #e8e8e8;
+    --mcr-primary: #e5343f;
+    --mcr-primary-hover: #ea5962;
+    --mcr-primary-active: #c02c35;
+    --mcr-primary-soft: rgb(229 52 63 / 0.13);
+    --mcr-primary-foreground: #fdf1f2;
+    --mcr-secondary: #352e31;
+    --mcr-secondary-hover: #40393c;
+    --mcr-secondary-active: #2b2326;
+    --mcr-secondary-foreground: #e8e8e8;
+    --mcr-muted: #282023;
+    --mcr-muted-foreground: #9e9a9c;
+    --mcr-faint: #878385;
+    --mcr-accent: #40393c;
+    --mcr-accent-foreground: #e8e8e8;
+    --mcr-destructive: #ff6b6b;
+    --mcr-destructive-foreground: #2a0b0b;
+    --mcr-warning: #ffa347;
+    --mcr-border: #342d30;
+    --mcr-border-strong: #433c3f;
+    --mcr-input: #21191c;
+    --mcr-ring: rgb(229 52 63 / 0.42);
+    --mcr-surface-row: #221a1e;
+    --mcr-radius: 7px;
+    color-scheme: dark;
+    font-family: var(--mcr-font-sans);
+    color: var(--mcr-foreground);
+  }
+
+  .mcr-editor,
+  .mcr-editor *,
+  .mcr-editor *::before,
+  .mcr-editor *::after {
+    box-sizing: border-box;
+    border-style: solid;
+    border-width: 0;
+    border-color: var(--mcr-border);
+  }
+
+  .mcr-editor button,
+  .mcr-editor input,
+  .mcr-editor select,
+  .mcr-editor textarea {
+    font: inherit;
+    color: inherit;
+    margin: 0;
+  }
+
+  .mcr-editor button {
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .mcr-editor button:disabled {
+    cursor: default;
+  }
+
+  .mcr-editor h1,
+  .mcr-editor h2,
+  .mcr-editor h3,
+  .mcr-editor h4,
+  .mcr-editor p {
+    margin: 0;
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  .mcr-editor img,
+  .mcr-editor svg,
+  .mcr-editor video,
+  .mcr-editor canvas {
+    display: block;
+    max-width: 100%;
+  }
+
+  .mcr-editor [hidden] {
+    display: none !important;
+  }
+
+  .mcr-editor .mcr-portal-root {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 60;
+  }
+
+  .mcr-editor .mcr-portal-root > * {
+    pointer-events: auto;
+  }
+}

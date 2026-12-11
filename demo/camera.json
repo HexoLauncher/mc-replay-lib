@@ -1,0 +1,31 @@
+{
+  "keyframes": [
+    {
+      "output_ms": 0,
+      "replay_ms": 0,
+      "pose": { "yaw": 20, "pitch": 35, "zoom": 1.25 },
+      "yaw_out": 45,
+      "pitch_out": 43,
+      "zoom_out": 1.45
+    },
+    {
+      "output_ms": 1000,
+      "replay_ms": 8000,
+      "pose": { "yaw": 105, "pitch": 48, "zoom": 1.5 },
+      "yaw_in": 80,
+      "yaw_out": 135,
+      "pitch_in": 48,
+      "pitch_out": 48,
+      "zoom_in": 1.5,
+      "zoom_out": 1.5
+    },
+    {
+      "output_ms": 2000,
+      "replay_ms": 20000,
+      "pose": { "yaw": 205, "pitch": 32, "zoom": 1.25 },
+      "yaw_in": 175,
+      "pitch_in": 40,
+      "zoom_in": 1.45
+    }
+  ]
+}

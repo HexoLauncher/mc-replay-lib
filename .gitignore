@@ -1,0 +1,34 @@
+# Rust
+/target/
+
+# Editor (Svelte package): build output and caches
+node_modules/
+/editor/.svelte-kit/
+/editor/dist/
+/editor/dist-lib/
+/editor/ui-comparison/
+/.pnpm-store/
+/editor/.pnpm-store/
+
+# Bridge mod lives in its own repository (different license)
+/client-mod/
+
+# Tooling not part of this project
+/.github/modernize/
+/editor/.github/modernize/
+
+# JVM crash dumps and logs
+hs_err_pid*.log
+replay_pid*.log
+*.log
+
+# Python
+__pycache__/
+
+# Demo renders and probe outputs
+/demo/*.nbt
+/demo/*.png
+/demo/*.mp4
+/demo/frames/
+/demo/frames_*/
+/demo/client-bridge-profile*.json

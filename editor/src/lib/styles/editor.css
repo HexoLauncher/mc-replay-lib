@@ -1,0 +1,207 @@
+/*
+ * MC Replay Editor — 必要結構樣式表（置於 @layer components，全部限縮在 .mcr-editor 內）。
+ * 外觀元件已全面改用 shadcn-svelte + Tailwind 4（mcr: 前綴）與 theme.css 的 --mcr-* 變數，
+ * 本檔僅保留無法單靠 utility 簡潔表達的結構性規則：
+ *   1. 編輯器根容器基準與拖曳調整尺寸時的游標鎖定
+ *   2. 範圍內自訂捲軸與原生 <details>/<input type="number"> 細部重設
+ *   3. 主視窗與右欄的 CSS Grid 版面配置（搭配 editor-layout.js 動態寫入 --right-w / --tl-h / --graph-h / --preview-h）
+ *   4. 區塊分隔線（splitter）的擴大命中區與方向游標
+ *   5. 3D 視埠／時間軸／曲線編輯器 Canvas 容器與疊層定位
+ *   6. 窄視窗（<= 980px）響應式縮排與隱藏次要提示
+ */
+
+/* 1. 編輯器根容器基準與拖曳游標鎖定 */
+.mcr-editor {
+  background: var(--mcr-background);
+  color: var(--mcr-foreground);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  height: 100%;
+  outline: none;
+}
+
+.mcr-editor.resizing-x,
+.mcr-editor.resizing-x * {
+  cursor: ew-resize !important;
+}
+
+.mcr-editor.resizing-y,
+.mcr-editor.resizing-y * {
+  cursor: ns-resize !important;
+}
+
+/* 2. 範圍內自訂捲軸與原生控制項微調（隱藏 <summary> 預設三角與數字欄上下箭頭） */
+:where(.mcr-editor) ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+:where(.mcr-editor) ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(.mcr-editor) ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--mcr-border-strong) 80%, transparent);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+:where(.mcr-editor) ::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--mcr-muted-foreground) 65%, transparent);
+}
+
+:where(.mcr-editor) details > summary::-webkit-details-marker {
+  display: none;
+}
+
+:where(.mcr-editor) input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+:where(.mcr-editor) input[type="number"]::-webkit-inner-spin-button,
+:where(.mcr-editor) input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* 3. 主視窗與右欄的 CSS Grid 版面配置（CSS 變數由 editor-layout.js 拖曳與 localStorage 更新） */
+:where(.mcr-editor) .app {
+  --right-w: 380px;
+  --tl-h: 118px;
+  --graph-h: 220px;
+  --preview-h: 250px;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) 4px var(--right-w);
+  grid-template-rows: 32px minmax(160px, 1fr) 4px var(--tl-h) 4px var(--graph-h) 24px;
+  padding: 0 2px;
+  background: var(--mcr-background);
+}
+
+:where(.mcr-editor) .topbar {
+  grid-row: 1;
+  grid-column: 1 / -1;
+}
+
+:where(.mcr-editor) .area-view {
+  grid-row: 2;
+  grid-column: 1;
+}
+
+:where(.mcr-editor) .splitter-x {
+  grid-row: 2 / 7;
+  grid-column: 2;
+}
+
+:where(.mcr-editor) .area-right {
+  grid-row: 2 / 7;
+  grid-column: 3;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: var(--preview-h) 4px minmax(0, 1fr);
+}
+
+:where(.mcr-editor) .app > .splitter-y[data-split="tl-h"] {
+  grid-row: 3;
+  grid-column: 1;
+}
+
+:where(.mcr-editor) .area-timeline {
+  grid-row: 4;
+  grid-column: 1;
+}
+
+:where(.mcr-editor) .app > .splitter-y[data-split="graph-h"] {
+  grid-row: 5;
+  grid-column: 1;
+}
+
+:where(.mcr-editor) .area-graph {
+  grid-row: 6;
+  grid-column: 1;
+}
+
+:where(.mcr-editor) .statusbar {
+  grid-row: 7;
+  grid-column: 1 / -1;
+}
+
+/* 4. 區塊分隔線（4px 視覺溝槽 + ::after 擴大 3px 拖曳命中區） */
+:where(.mcr-editor) .splitter {
+  background: transparent;
+  position: relative;
+  z-index: 5;
+  transition: background-color 120ms ease;
+}
+
+:where(.mcr-editor) .splitter:hover {
+  background: color-mix(in srgb, var(--mcr-primary) 55%, transparent);
+}
+
+:where(.mcr-editor) .splitter::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+:where(.mcr-editor) .splitter-x,
+:where(.mcr-editor) .splitter-x::after {
+  cursor: ew-resize;
+}
+
+:where(.mcr-editor) .splitter-y,
+:where(.mcr-editor) .splitter-y::after {
+  cursor: ns-resize;
+}
+
+/* 5. Canvas 容器與 3D 視埠疊層（由 viewport3d.js 與 editors2d.js 依容器大小繪製） */
+:where(.mcr-editor) .canvas-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:where(.mcr-editor) .canvas-wrap > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+
+:where(.mcr-editor) .viewport-wrap {
+  background: var(--mcr-surface-row);
+}
+
+:where(.mcr-editor) [data-control="viewportRenderedBg"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+:where(.mcr-editor) [data-control="viewportHud"] {
+  pointer-events: none;
+}
+
+/* 6. 窄視窗響應式調整（雙實例並排或窄視窗時縮減右欄並隱藏次要提示） */
+@media (max-width: 980px) {
+  :where(.mcr-editor) .hints,
+  :where(.mcr-editor) .workspace-tabs {
+    display: none;
+  }
+
+  :where(.mcr-editor) .app {
+    --right-w: 300px;
+  }
+}
