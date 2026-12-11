@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - release  # TEMP dry-run trigger, remove before merge
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: editor/pnpm-lock.yaml
+      - name: Check version matches tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+      - name: Check version consistency (dry run)
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        run: node scripts/check-version.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust tests
+        run: cargo test --locked
+      - name: Install editor dependencies
+        working-directory: editor
+        run: pnpm install --frozen-lockfile
+      - name: Package editor
+        working-directory: editor
+        run: pnpm package
+      - name: Editor unit tests
+        working-directory: editor
+        run: pnpm test
+      - name: Pack and verify editor tarball
+        working-directory: editor
+        run: |
+          set -euo pipefail
+          rm -f mc-replay-editor-*.tgz
+          VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED="mc-replay-editor-${VERSION}.tgz"
+          pnpm pack
+          test -f "$EXPECTED"
+          shopt -s nullglob
+          tarballs=(mc-replay-editor-*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          LIST="$(tar -tzf "$EXPECTED")"
+          for required in package/dist-lib/index.js package/dist-lib/styles.css package/package.json; do
+            printf '%s\n' "$LIST" | grep -qxF "$required" || { echo "Missing $required in $EXPECTED"; exit 1; }
+          done
+          if printf '%s\n' "$LIST" | grep -qE '(^|/)(src|tests|node_modules)(/|$)'; then
+            echo "Forbidden path found in $EXPECTED:"
+            printf '%s\n' "$LIST" | grep -E '(^|/)(src|tests|node_modules)(/|$)'
+            exit 1
+          fi
+          echo "Verified $EXPECTED ($(printf '%s\n' "$LIST" | wc -l) entries)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc-replay-editor-tarball
+          path: editor/mc-replay-editor-*.tgz
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mc-replay-editor-tarball
+          path: release-files
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-files/mc-replay-editor-*.tgz)
+          test "${#files[@]}" -eq 1
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag
