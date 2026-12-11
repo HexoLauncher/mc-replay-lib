@@ -94,3 +94,27 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
             --verify-tag
+
+  notify:
+    needs: publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Mint release bot token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: HexoLauncher
+          repositories: HexoLauncher
+      - name: Dispatch bump event to HexoLauncher
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/HexoLauncher/HexoLauncher/dispatches \
+            -f event_type=replay-release \
+            -f 'client_payload[source]=lib' \
+            -f "client_payload[version]=${GITHUB_REF_NAME#v}"
