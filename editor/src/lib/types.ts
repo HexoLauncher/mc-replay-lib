@@ -257,6 +257,8 @@ export interface PreviewStatus {
       enabled?: boolean;
       in_use?: boolean;
       pack?: string | null;
+      fog_removed?: boolean;
+      packs?: string[];
     };
   } | null;
 }

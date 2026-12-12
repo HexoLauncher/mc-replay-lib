@@ -284,6 +284,17 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
     }
   });
 
+  await page.route('**/api/reveal', async route => {
+    const body = route.request().postDataJSON();
+    mockState.revealCalls.push(body?.path ?? '');
+    await route.fulfill({
+      status: 200,
+      headers: cors,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true }),
+    });
+  });
+
   await page.route('**/api/replay/save', async route => {
     const body = route.request().postDataJSON();
     mockState.saveCalls.push(body);
@@ -483,6 +494,7 @@ try {
     exportStarts: [],
     exportPolls: 0,
     cancelCalls: 0,
+    revealCalls: [],
     exportJob: { state: 'idle', frame: 0, frames: 0, output: null, error: null, elapsed_ms: 0 },
   };
   await installMockRoutes(page, origin, useMockBackend, mockState);
@@ -641,13 +653,12 @@ try {
   const hiResAtStop = playSessionFrames.filter(r => !r.interactive && r.height === 450 && r.replay_ms === lastFrame.replay_ms);
   assert.equal(hiResAtStop.length, 1, `Expected 1 hi-res frame at stop, got ${hiResAtStop.length}`);
 
-  // 7. Switch property tabs (including Mask tab)
+  // 7. Switch property tabs (including Mask tab; reference video tab removed)
+  assert.equal(await control('tabVideo').count(), 0, 'Reference video tab must be removed');
   await control('tabContext').click();
   await control('viewContextPane').waitFor({ state: 'visible', timeout: 2000 });
   await control('tabMask').click();
   await control('viewMaskPane').waitFor({ state: 'visible', timeout: 2000 });
-  await control('tabVideo').click();
-  await control('viewVideoPane').waitFor({ state: 'visible', timeout: 2000 });
   await control('tabKey').click();
   await control('viewKeyPane').waitFor({ state: 'visible', timeout: 2000 });
 
@@ -834,12 +845,16 @@ try {
   await page.keyboard.press('Control+z');
   await waitUntil(async () => (await page.locator('[data-mask-box-row]').count()) === 2, 'Ctrl+Z must restore deleted mask box');
 
-  // 16. Export ("Render Animation…") dialog flow: idle -> start -> progress -> close & status bar reopen -> done
+  // 16. Export ("Render Animation…") dialog flow with active masks:
+  // folder + filename + dual mask output (both -> 1/2 _mask.mp4 -> 2/2 _full.mp4) + restore mask + reveal buttons
   await menuTrigger('算繪').click();
   await control('renderAnimation').waitFor({ state: 'visible', timeout: 2000 });
   await control('renderAnimation').click();
   await control('renderDialog').waitFor({ state: 'visible', timeout: 2000 });
-  assert.match(await control('exportOutputPath').inputValue(), /\.mp4$/i, 'Default output path must end with .mp4');
+  assert.match(await control('exportOutputName').inputValue(), /\.mp4$/i, 'Default output filename must end with .mp4');
+  assert.ok((await control('exportOutputDir').inputValue()).length > 0, 'Default output directory must be populated');
+  assert.equal(await control('exportMaskMode').isVisible(), true, 'Mask output mode selector must be visible when boxes exist');
+  assert.match((await control('exportResolvedOutputs').textContent()) ?? '', /_mask\.mp4[\s\S]*_full\.mp4/, 'Default both mode must preview _mask.mp4 and _full.mp4');
   assert.match((await control('exportResolvedRange').textContent()) ?? '', /錄影\s+0\.00s\s*–\s*12\.00s/, 'Track range must display replay time span');
   await captureShot('export-dialog-idle');
 
@@ -850,20 +865,22 @@ try {
   await waitUntil(() => mockState.exportPolls >= 1, 'Export must poll GET /api/preview/export');
   assert.equal(mockState.saveCalls.length, savesBefore + 1, 'Export must save recording before starting');
   assert.equal(mockState.reopenCalls, reopensBefore + 1, 'Export must reopen recording on preview client');
-  assert.equal(mockState.exportStarts.length, 1, 'Export must POST /api/preview/export once');
+  assert.equal(mockState.exportStarts.length, 1, 'Pass 1 must POST /api/preview/export once');
+  assert.match(mockState.exportStarts[0].output, /_mask\.mp4$/i, 'Pass 1 output must end with _mask.mp4');
+  assert.equal((await control('exportStepBadge').textContent())?.trim(), '1/2', 'Pass 1 must show 1/2 badge');
   assert.equal(await control('previewExportOverlay').isVisible(), true, 'Preview area must show exporting overlay');
   assert.match((await control('exportFrameCount').textContent()) ?? '', /48\s*\/\s*120/);
   await captureShot('export-dialog-progress');
 
-  // Close dialog while running -> status bar badge appears and reopens dialog
+  // Close dialog while running -> status bar badge appears with 1/2 and reopens dialog
   await control('exportBackgroundBtn').click();
   await control('renderDialog').waitFor({ state: 'hidden', timeout: 2000 });
   await control('exportStatusBadge').waitFor({ state: 'visible', timeout: 2000 });
-  assert.match((await control('exportStatusBadge').textContent()) ?? '', /48\/120/);
+  assert.match((await control('exportStatusBadge').textContent()) ?? '', /1\/2\s+48\/120/);
   await control('exportStatusBadge').click();
   await control('renderDialog').waitFor({ state: 'visible', timeout: 2000 });
 
-  // Advance mock job to done -> dialog shows output path and completion state
+  // Advance Pass 1 to done -> Pass 2 starts automatically with mask cleared and _full.mp4
   mockState.exportJob = {
     state: 'done',
     frame: 120,
@@ -873,13 +890,41 @@ try {
     elapsed_ms: 9800,
   };
   await waitUntil(
-    async () => ((await control('exportStateBadge').textContent()) ?? '').trim() === '完成',
-    'Export dialog must transition to the 完成 state',
+    () => mockState.exportStarts.length === 2,
+    'Pass 2 must start automatically after Pass 1 finishes',
   );
-  assert.equal((await control('exportResultPath').textContent())?.trim(), mockState.exportStarts[0].output);
+  assert.match(mockState.exportStarts[1].output, /_full\.mp4$/i, 'Pass 2 output must end with _full.mp4');
+  assert.equal(mockState.lastMask.mode, 'off', 'Mask must be cleared during Pass 2');
+  assert.equal((await control('exportStepBadge').textContent())?.trim(), '2/2', 'Pass 2 must show 2/2 badge');
+
+  // Advance Pass 2 to done -> original mask restored and both outputs listed with reveal buttons
+  mockState.exportJob = {
+    state: 'done',
+    frame: 120,
+    frames: 120,
+    output: mockState.exportStarts[1].output,
+    error: null,
+    elapsed_ms: 9500,
+  };
+  await waitUntil(
+    async () => ((await control('exportStateBadge').textContent()) ?? '').trim() === '完成',
+    'Export dialog must transition to the 完成 state after Pass 2',
+  );
+  assert.equal(mockState.lastMask.mode, 'blacklist', 'Original mask must be restored after dual export');
+  assert.equal(await control('exportResultPath').count(), 2, 'Done view must list both outputs');
+  assert.equal((await control('exportResultPath').nth(0).textContent())?.trim(), mockState.exportStarts[0].output);
+  assert.equal((await control('exportResultPath').nth(1).textContent())?.trim(), mockState.exportStarts[1].output);
+  assert.equal(await control('exportRevealBtn').count(), 2, 'Each output must have an 開啟資料夾 button');
+  await control('exportRevealBtn').nth(1).click();
+  await waitUntil(() => mockState.revealCalls.length === 1, 'Clicking reveal in dialog must POST /api/reveal');
+  assert.equal(mockState.revealCalls[0], mockState.exportStarts[1].output);
   await captureShot('export-dialog-done');
   await control('exportCloseBtn').click();
   await control('renderDialog').waitFor({ state: 'hidden', timeout: 2000 });
+  await control('exportStatusRevealBtn').waitFor({ state: 'visible', timeout: 2000 });
+  await control('exportStatusRevealBtn').click();
+  await waitUntil(() => mockState.revealCalls.length === 2, 'Clicking reveal on status bar must POST /api/reveal');
+  assert.equal(mockState.revealCalls[1], mockState.exportStarts[0].output);
 
   // Exercise shading options dropdown (Slider mount/unmount) and ensure zero Svelte derived_inert warnings
   await page.getByRole('button', { name: '視埠著色選項' }).click();
@@ -1007,6 +1052,7 @@ try {
     exportStarts: [],
     exportPolls: 0,
     cancelCalls: 0,
+    revealCalls: [],
     exportJob: { state: 'idle', frame: 0, frames: 0, output: null, error: null, elapsed_ms: 0 },
   };
   await installMockRoutes(hostPage, origin, useMockBackend, hostMockState);

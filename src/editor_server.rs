@@ -51,6 +51,9 @@ pub struct EditorServerConfig {
     /// Internal test hook invoked inside `POST /api/replay/terrain.mesh` before meshing.
     #[doc(hidden)]
     pub on_terrain_mesh_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Internal test hook replacing OS file-manager spawning in `POST /api/reveal`.
+    #[doc(hidden)]
+    pub on_reveal_hook: Option<Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>>,
 }
 
 impl fmt::Debug for EditorServerConfig {
@@ -70,6 +73,10 @@ impl fmt::Debug for EditorServerConfig {
             .field(
                 "on_terrain_mesh_hook",
                 &self.on_terrain_mesh_hook.as_ref().map(|_| "<hook>"),
+            )
+            .field(
+                "on_reveal_hook",
+                &self.on_reveal_hook.as_ref().map(|_| "<hook>"),
             )
             .finish()
     }
@@ -99,6 +106,7 @@ impl Default for EditorServerConfig {
             preview_clients: None,
             preview_provider: None,
             on_terrain_mesh_hook: None,
+            on_reveal_hook: None,
         }
     }
 }
@@ -1335,6 +1343,32 @@ fn handle_api(
                 .map_err(|e| e.to_string())?;
             Ok(ApiReply::Download { file_name, bytes })
         }
+        ("POST", "/api/reveal") => {
+            #[derive(Deserialize)]
+            struct RevealRequest {
+                path: String,
+            }
+            let payload: RevealRequest =
+                serde_json::from_slice(&req.body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let target = match validate_reveal_path(&payload.path) {
+                Ok(path) => path,
+                Err((status, msg)) => {
+                    return Ok(ApiReply::StatusJson(
+                        status,
+                        json!({ "ok": false, "error": msg }),
+                    ));
+                }
+            };
+            if let Some(hook) = &server.config.on_reveal_hook {
+                hook(&target)?;
+            } else {
+                reveal_in_file_manager(&target)?;
+            }
+            Ok(ApiReply::Json(json!({
+                "ok": true,
+                "path": target.to_string_lossy(),
+            })))
+        }
         _ => Err(format!("unknown endpoint: {} {}", req.method, req.path)),
     })();
 
@@ -1973,6 +2007,104 @@ fn frame_content_type(value: &str) -> Result<&'static str, String> {
         "application/x-mcreplay-frame" => Ok("application/x-mcreplay-frame"),
         _ => Err(format!("Unexpected bridge frame Content-Type: {value}")),
     }
+}
+
+fn validate_reveal_path(raw: &str) -> Result<PathBuf, (u16, String)> {
+    let cleaned = raw.trim().trim_matches('"');
+    if cleaned.is_empty() {
+        return Err((400, "path cannot be empty".into()));
+    }
+    if cleaned.contains('\0') {
+        return Err((400, "invalid path".into()));
+    }
+    let path = Path::new(cleaned);
+    if !path.exists() {
+        return Err((404, format!("路徑不存在：{cleaned}")));
+    }
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "windows")]
+    let normalized = {
+        let s = canonical.to_string_lossy();
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            PathBuf::from(stripped)
+        } else {
+            canonical
+        }
+    };
+    #[cfg(not(target_os = "windows"))]
+    let normalized = canonical;
+    Ok(normalized)
+}
+
+fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+    use std::process::Command;
+
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("explorer.exe");
+        // raw_arg: Rust's default quoting would wrap the whole `/select,<path>` token and
+        // break explorer's parsing for paths containing spaces.
+        if path.is_dir() {
+            c.raw_arg(format!("\"{}\"", path.display()));
+        } else {
+            c.raw_arg(format!("/select,\"{}\"", path.display()));
+        }
+        c
+    };
+
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        if path.is_dir() {
+            c.arg(path);
+        } else {
+            c.arg("-R").arg(path);
+        }
+        c
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let target = if path.is_file() {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        let mut c = Command::new("xdg-open");
+        c.arg(target);
+        c
+    };
+
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("無法開啟檔案管理員：{e}"))
+}
+
+#[test]
+fn reveal_path_validation_rejects_empty_nul_and_missing_and_accepts_existing() {
+    assert_eq!(validate_reveal_path("").unwrap_err().0, 400);
+    assert_eq!(validate_reveal_path("   \"\"  ").unwrap_err().0, 400);
+    assert_eq!(validate_reveal_path("bad\0path").unwrap_err().0, 400);
+
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("does-not-exist.mp4");
+    assert_eq!(
+        validate_reveal_path(&missing.to_string_lossy()).unwrap_err().0,
+        404
+    );
+
+    let file = dir.path().join("render_mask.mp4");
+    fs::write(&file, b"mp4").unwrap();
+    let validated_file = validate_reveal_path(&file.to_string_lossy()).unwrap();
+    assert!(validated_file.is_file());
+    #[cfg(target_os = "windows")]
+    assert!(!validated_file.to_string_lossy().starts_with(r"\\?\"));
+
+    let validated_dir = validate_reveal_path(&dir.path().to_string_lossy()).unwrap();
+    assert!(validated_dir.is_dir());
 }
 
 #[test]

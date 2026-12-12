@@ -1528,3 +1528,66 @@ fn save_blocks_concurrent_frame_and_reopen_from_relocking_file() {
     let _ = TcpStream::connect_timeout(&bridge_addr, Duration::from_millis(100));
     let _ = bridge_thread.join();
 }
+
+#[test]
+fn reveal_endpoint_validates_paths_and_invokes_hook_only_for_existing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip_mask.mp4");
+    fs::write(&file, b"test-mp4").unwrap();
+    let missing = dir.path().join("missing.mp4");
+
+    let revealed: Arc<Mutex<Vec<std::path::PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    let revealed_cb = Arc::clone(&revealed);
+
+    let server = spawn(EditorServerConfig {
+        on_reveal_hook: Some(Arc::new(move |p| {
+            revealed_cb.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        })),
+        ..api_only()
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    // Empty path -> 400
+    let empty_resp = request_with_body(
+        addr,
+        "POST",
+        "/api/reveal",
+        &serde_json::to_vec(&json!({ "path": "   " })).unwrap(),
+    );
+    assert_eq!(empty_resp.status, 400);
+
+    // Non-existent path -> 404
+    let missing_resp = request_with_body(
+        addr,
+        "POST",
+        "/api/reveal",
+        &serde_json::to_vec(&json!({ "path": missing })).unwrap(),
+    );
+    assert_eq!(missing_resp.status, 404);
+    assert!(revealed.lock().unwrap().is_empty());
+
+    // Existing file -> 200 and hook invoked with canonical path
+    let ok_file = request_with_body(
+        addr,
+        "POST",
+        "/api/reveal",
+        &serde_json::to_vec(&json!({ "path": file })).unwrap(),
+    );
+    assert_eq!(ok_file.status, 200);
+    let ok_json: Value = serde_json::from_slice(&ok_file.body).unwrap();
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(revealed.lock().unwrap().len(), 1);
+    assert!(revealed.lock().unwrap()[0].ends_with("clip_mask.mp4"));
+
+    // Existing directory -> 200
+    let ok_dir = request_with_body(
+        addr,
+        "POST",
+        "/api/reveal",
+        &serde_json::to_vec(&json!({ "path": dir.path() })).unwrap(),
+    );
+    assert_eq!(ok_dir.status, 200);
+    assert_eq!(revealed.lock().unwrap().len(), 2);
+}

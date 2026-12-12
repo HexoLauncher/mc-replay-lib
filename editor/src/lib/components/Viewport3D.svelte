@@ -257,7 +257,56 @@
             </div>
           {/snippet}
         </Tip>
-        {#if editor.viewport.shaderInfo}
+        {#if editor.viewport.shaderClientOnline && !editor.viewport.irisAvailable}
+          {#if editor.canInstallShaderSupport}
+            <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-sm mcr:bg-row mcr:p-2">
+              <div data-control="shaderInfo" class="mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+                預覽客戶端尚未安裝 Iris 光影模組
+              </div>
+              <Button
+                data-control="installIrisBtn"
+                type="button"
+                variant="primary"
+                size="xs"
+                class="mcr:w-full"
+                disabled={editor.viewport.shaderActionBusy !== null}
+                onclick={() => void editor.installShaderSupport()}
+              >
+                <Sparkles class="mcr:h-3 mcr:w-3" />
+                <span>{editor.viewport.shaderActionBusy === 'install' ? '正在安裝 Iris…' : '安裝 Iris'}</span>
+              </Button>
+            </div>
+          {:else if editor.viewport.shaderInfo}
+            <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+              {editor.viewport.shaderInfo}
+            </div>
+          {/if}
+        {:else if editor.viewport.shaderClientOnline && editor.viewport.irisAvailable}
+          {#if editor.viewport.shaderInfo}
+            <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+              {editor.viewport.shaderInfo}
+            </div>
+          {/if}
+          {#if editor.viewport.shaderPacks.length > 1}
+            <div data-control="shaderPackList" class="mcr:rounded-sm mcr:border mcr:border-border/70 mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+              已偵測 {editor.viewport.shaderPacks.length} 個光影包（目前：{editor.viewport.shaderPack || '未啟用'}）
+            </div>
+          {/if}
+          {#if editor.canImportShaderPacks}
+            <Button
+              data-control="importShaderPacksBtn"
+              type="button"
+              variant="default"
+              size="xs"
+              class="mcr:w-full"
+              disabled={editor.viewport.shaderActionBusy !== null}
+              onclick={() => void editor.importShaderPacks()}
+            >
+              <Plus class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
+              <span>{editor.viewport.shaderActionBusy === 'import' ? '正在匯入光影包…' : '匯入光影包…'}</span>
+            </Button>
+          {/if}
+        {:else if editor.viewport.shaderInfo}
           <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
             {editor.viewport.shaderInfo}
           </div>

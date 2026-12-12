@@ -9,6 +9,7 @@
   import { getEditor } from '../state/editor-view.svelte.js';
   import {
     formatDurationCompact,
+    type ExportMaskMode,
     type ExportRangeMode,
     type ResolutionPreset,
   } from '../state/export-state.svelte.js';
@@ -52,6 +53,11 @@
     Math.max(1, Math.round((estimatedOutputMs / 1000) * exp.fps)),
   );
   const pct = $derived(Math.round(exp.progress * 100));
+  const hasMaskBoxes = $derived.by(() => {
+    editor.maskDocument.revision;
+    return editor.maskDocument.schedule.boxes.length > 0;
+  });
+  const plannedOutputs = $derived(exp.resolvedOutputs(hasMaskBoxes));
 
   const resOptions: { value: ResolutionPreset; label: string }[] = [
     { value: '720p', label: '720p' },
@@ -67,6 +73,12 @@
     { value: 'track', label: '攝影機路徑' },
     { value: 'trim', label: '裁切區間' },
     { value: 'custom', label: '自訂區間' },
+  ];
+
+  const maskModeOptions: { value: ExportMaskMode; label: string }[] = [
+    { value: 'masked', label: '只輸出套用遮罩' },
+    { value: 'unmasked', label: '只輸出無遮罩' },
+    { value: 'both', label: '兩者都輸出' },
   ];
 
   function handleSubmit(event: SubmitEvent) {
@@ -102,6 +114,11 @@
           <span data-control="exportPhaseLabel" class="mcr:text-xs mcr:font-semibold mcr:text-foreground">
             {exp.phaseLabel}
           </span>
+          {#if exp.stepTotal > 1}
+            <Badge data-control="exportStepBadge" variant="secondary" class="mcr:font-mono mcr:text-[10px]">
+              {Math.max(1, exp.stepIndex)}/{exp.stepTotal}
+            </Badge>
+          {/if}
           <Badge
             data-control="exportStateBadge"
             variant={exp.job.state === 'done' ? 'online' : exp.job.state === 'failed' ? 'offline' : 'busy'}
@@ -155,11 +172,59 @@
           </div>
         </div>
 
-        <div class="mcr:rounded-sm mcr:border mcr:border-border mcr:bg-muted mcr:px-2.5 mcr:py-2 mcr:text-[11px]">
-          <div class="mcr:text-[10px] mcr:text-muted-foreground">輸出檔案</div>
-          <div data-control="exportResultPath" class="mcr:mt-0.5 mcr:break-all mcr:font-mono mcr:text-[11px] mcr:text-foreground">
-            {exp.job.output || exp.outputPath}
+        <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-muted mcr:px-2.5 mcr:py-2 mcr:text-[11px]">
+          <div class="mcr:text-[10px] mcr:text-muted-foreground">
+            {exp.job.state === 'done' && exp.completedOutputs.length > 1 ? '已完成輸出檔案' : '輸出檔案'}
           </div>
+          {#if exp.job.state === 'done' && exp.completedOutputs.length > 0}
+            <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
+              {#each exp.completedOutputs as item, idx (item.path + idx)}
+                <div class="mcr:flex mcr:items-center mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-border/70 mcr:bg-row mcr:px-2 mcr:py-1.5">
+                  <div class="mcr:min-w-0 mcr:flex-1">
+                    {#if item.label}
+                      <div class="mcr:text-[10px] mcr:font-medium mcr:text-muted-foreground">{item.label}</div>
+                    {/if}
+                    <div data-control="exportResultPath" class="mcr:break-all mcr:font-mono mcr:text-[11px] mcr:text-foreground">
+                      {item.path}
+                    </div>
+                  </div>
+                  {#if editor.canRevealPath}
+                    <Button
+                      data-control="exportRevealBtn"
+                      data-reveal-index={idx}
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      class="mcr:shrink-0"
+                      onclick={() => void editor.revealPath(item.path)}
+                    >
+                      <FolderOpen class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
+                      <span>開啟資料夾</span>
+                    </Button>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div class="mcr:flex mcr:items-center mcr:gap-2">
+              <div data-control="exportResultPath" class="mcr:min-w-0 mcr:flex-1 mcr:break-all mcr:font-mono mcr:text-[11px] mcr:text-foreground">
+                {exp.job.output || exp.outputPath}
+              </div>
+              {#if exp.job.state === 'done' && editor.canRevealPath && (exp.job.output || exp.outputPath)}
+                <Button
+                  data-control="exportRevealBtn"
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  class="mcr:shrink-0"
+                  onclick={() => void editor.revealPath(exp.job.output || exp.outputPath)}
+                >
+                  <FolderOpen class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
+                  <span>開啟資料夾</span>
+                </Button>
+              {/if}
+            </div>
+          {/if}
         </div>
 
         {#if exp.job.state === 'failed' && (exp.job.error || exp.localError)}
@@ -212,33 +277,91 @@
       </div>
     {:else}
       <form data-control="renderForm" class="mcr:flex mcr:flex-col mcr:gap-3" onsubmit={handleSubmit}>
-        <!-- Output path -->
-        <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
-          <Label for={editor.id('exportOutputPath')} class="mcr:text-[12px] mcr:text-muted-foreground">輸出路徑 (.mp4)</Label>
-          <div class="mcr:flex mcr:items-center mcr:gap-1.5">
-            <Input
-              id={editor.id('exportOutputPath')}
-              data-control="exportOutputPath"
-              type="text"
-              required
-              placeholder="C:\Videos\replay.mp4"
-              bind:value={editor.exportState.outputPath}
-              class="mcr:flex-1 mcr:font-mono mcr:text-[12px]"
-            />
-            {#if editor.canPickSavePath}
-              <Button
-                data-control="exportBrowseBtn"
-                type="button"
-                variant="default"
-                size="sm"
-                onclick={() => void editor.pickExportPath()}
-              >
-                <FolderOpen class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-                <span>瀏覽…</span>
-              </Button>
-            {/if}
+        <!-- Output folder & filename -->
+        <div class="mcr:flex mcr:flex-col mcr:gap-2">
+          <div class="mcr:flex mcr:flex-col mcr:gap-1">
+            <Label for={editor.id('exportOutputDir')} class="mcr:text-[12px] mcr:text-muted-foreground">輸出資料夾</Label>
+            <div class="mcr:flex mcr:items-center mcr:gap-1.5">
+              <Input
+                id={editor.id('exportOutputDir')}
+                data-control="exportOutputDir"
+                type="text"
+                placeholder="C:\Videos"
+                value={exp.outputDir}
+                oninput={e => exp.setOutputDir((e.currentTarget as HTMLInputElement).value)}
+                class="mcr:flex-1 mcr:font-mono mcr:text-[12px]"
+              />
+              {#if editor.canPickDirectory}
+                <Button
+                  data-control="exportPickDirBtn"
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onclick={() => void editor.pickExportDirectory()}
+                >
+                  <FolderOpen class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
+                  <span>選擇資料夾…</span>
+                </Button>
+              {/if}
+            </div>
+          </div>
+
+          <div class="mcr:flex mcr:flex-col mcr:gap-1">
+            <Label for={editor.id('exportOutputName')} class="mcr:text-[12px] mcr:text-muted-foreground">檔名 (.mp4)</Label>
+            <div class="mcr:flex mcr:items-center mcr:gap-1.5">
+              <Input
+                id={editor.id('exportOutputName')}
+                data-control="exportOutputName"
+                type="text"
+                required
+                placeholder="replay.mp4"
+                bind:value={editor.exportState.outputName}
+                class="mcr:flex-1 mcr:font-mono mcr:text-[12px]"
+              />
+              {#if editor.canPickSavePath}
+                <Button
+                  data-control="exportBrowseBtn"
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onclick={() => void editor.pickExportPath()}
+                >
+                  <FolderOpen class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
+                  <span>瀏覽…</span>
+                </Button>
+              {/if}
+            </div>
           </div>
         </div>
+
+        {#if hasMaskBoxes}
+          <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2.5">
+            <Label class="mcr:text-[11px] mcr:font-semibold mcr:text-foreground">遮罩輸出</Label>
+            <ToggleGroup
+              data-control="exportMaskMode"
+              value={exp.maskMode}
+              onValueChange={val => {
+                if (val === 'masked' || val === 'unmasked' || val === 'both') exp.maskMode = val;
+              }}
+              class="mcr:grid mcr:w-full mcr:grid-cols-3"
+            >
+              {#each maskModeOptions as opt (opt.value)}
+                <ToggleGroupItem value={opt.value} data-mask-mode={opt.value} class="mcr:justify-center mcr:px-1 mcr:text-[11px]">
+                  {opt.label}
+                </ToggleGroupItem>
+              {/each}
+            </ToggleGroup>
+            {#if plannedOutputs.length > 0}
+              <div data-control="exportResolvedOutputs" class="mcr:flex mcr:flex-col mcr:gap-0.5 mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:font-mono mcr:text-[10px] mcr:text-muted-foreground">
+                {#each plannedOutputs as item (item.path)}
+                  <div class="mcr:break-all">
+                    {#if item.label}<span class="mcr:mr-1.5 mcr:font-sans mcr:text-foreground">{item.label}：</span>{/if}{item.path}
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
 
         <!-- Resolution -->
         <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2.5">

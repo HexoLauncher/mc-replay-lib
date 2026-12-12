@@ -209,16 +209,18 @@ test('3D Viewport, Timeline, and Curve Editor resize 1:1 with DPR and support Bl
   env.window.dispatch('keydown', { key: 'Escape', code: 'Escape', preventDefault() {}, target: vpCanvas });
   assert.ok(Math.abs(track.keyframes[1].pose.position[0] - origPos[0]) < 1e-6);
 
-  // 4. Local Z rotation preserves heading and pitch (positive local Z is negative camera roll).
+  // 4. Gimbal: Z is the Roll ring; typed degrees are the change of that one angle (heading and pitch stay).
   syncAll();
+  const anglesBeforeRoll = toYawPitchRoll(track.keyframes[1].pose.rotation);
   env.window.dispatch('keydown', { key: 'r', code: 'KeyR', preventDefault() {}, target: vpCanvas });
-  env.window.dispatch('keydown', { key: 'z', code: 'KeyZ', preventDefault() {}, target: vpCanvas });
   env.window.dispatch('keydown', { key: 'z', code: 'KeyZ', preventDefault() {}, target: vpCanvas });
   env.window.dispatch('keydown', { key: '2', code: 'Digit2', preventDefault() {}, target: vpCanvas });
   env.window.dispatch('keydown', { key: '2', code: 'Digit2', preventDefault() {}, target: vpCanvas });
   env.window.dispatch('keydown', { key: 'Enter', code: 'Enter', preventDefault() {}, target: vpCanvas });
-  const [, , newRoll] = toYawPitchRoll(track.keyframes[1].pose.rotation);
-  assert.ok(Math.abs(newRoll + 22) < 1e-4);
+  const [rollYaw, rollPitch, newRoll] = toYawPitchRoll(track.keyframes[1].pose.rotation);
+  assert.ok(Math.abs(newRoll - 22) < 1e-4);
+  assert.ok(Math.abs(rollYaw - anglesBeforeRoll[0]) < 1e-4 && Math.abs(rollPitch - anglesBeforeRoll[1]) < 1e-4);
+  track.keyframes[1].pose.rotation = fromYawPitchRoll(15, 25, 0);
 
   // World Y turns every basis vector around Y; it must not act as local Y.
   syncAll();
@@ -359,4 +361,168 @@ test('source lane zooms with the timeline, source dots drag, and 3D keyframes dr
   vpCanvas.dispatch('pointerdown', { button: 0, clientX: found[0] + 40, clientY: found[1] - 25 });
   env.window.dispatch('pointerup', {});
   assert.deepEqual(track.keyframes[2].pose.position, moved);
+});
+
+function makeGizmoViewport(extra = {}) {
+  const env = makeMockEnv();
+  globalThis.devicePixelRatio = 1;
+  const canvas = env.makeCanvas(900, 520), hud = env.makeCanvas(900, 520);
+  hud.parentElement = canvas.parentElement;
+  const ctx = {
+    track: {
+      keyframes: [
+        { output_ms: 0, replay_ms: 0, pose: { position: [0, 70, 0], rotation: fromYawPitchRoll(35, -12, 6), fov_deg: 70 } },
+        { output_ms: 6000, replay_ms: 6000, pose: { position: [20, 70, -20], rotation: fromYawPitchRoll(0, 0, 0), fov_deg: 70 } },
+      ],
+    },
+    boxes: [{ id: 'b1', name: 'Box', min: [4, 60, 4], max: [13, 69, 13], enabled: true, from_ms: null, to_ms: null }],
+    masks: { finished: [] },
+    modalSeen: [],
+  };
+  const vp = createViewport(canvas, hud, {
+    begin: () => clone(ctx.track),
+    restoreWorkingTrack(snap) { ctx.track = clone(snap); },
+    rotateSelectedQuaternion(q) { ctx.track.keyframes[0].pose.rotation = q; vp.update({ track: ctx.track }); },
+    moveSelected3D(p) { ctx.track.keyframes[0].pose.position = [...p]; },
+    finish(before, cancel) { if (cancel) ctx.track = clone(before); ctx.finished = cancel ? 'cancel' : 'commit'; },
+    beginMaskEdit: () => clone(ctx.boxes),
+    mutateMaskBoxLive(id, patch) { Object.assign(ctx.boxes.find(b => b.id === id), patch); vp.update({ maskSchedule: { mode: 'blacklist', boxes: ctx.boxes } }); },
+    finishMaskEdit(before, cancel) { if (cancel) ctx.boxes = clone(before); ctx.masks.finished.push(cancel ? 'cancel' : 'commit'); vp.update({ maskSchedule: { mode: 'blacklist', boxes: ctx.boxes } }); },
+    ...extra,
+  });
+  vp.update({
+    track: ctx.track, selected: 0, selectedSet: new Set([0]), playhead: 0, terrain: null, entities: [], trajectories: [], markers: [],
+    maskSchedule: { mode: 'blacklist', boxes: ctx.boxes }, selectedMaskId: null, selectionKind: 'keyframe', showMasks: true, showGizmo: true,
+  }, true);
+  return { env, canvas, vp, ctx };
+}
+
+test('rotate gimbal: dragging the Pitch ring changes only pitch, HUD shows absolute angles, cancel restores', () => {
+  const { env, canvas, vp, ctx } = makeGizmoViewport();
+  vp.setTransformMode('rotate');
+  const start = toYawPitchRoll(ctx.track.keyframes[0].pose.rotation);
+  const rings = vp.getHandleScreenPoints().rings;
+  assert.deepEqual(Object.keys(rings).sort(), ['x', 'y', 'z']);
+  // pick a pitch-ring vertex that is not close to the other rings and drag along the ring
+  const others = [...rings.y, ...rings.z].filter(p => p.inFront);
+  let best = null;
+  for (let i = 2; i < rings.x.length - 3; i++) {
+    const a = rings.x[i];
+    if (!a.inFront || !rings.x[i + 2].inFront) continue;
+    const clear = Math.min(...others.map(p => Math.hypot(p.x - a.x, p.y - a.y)));
+    if (!best || clear > best.clear) best = { i, clear };
+  }
+  assert.ok(best.clear > 12, 'a free spot on the pitch ring must exist');
+  const a = rings.x[best.i], b = rings.x[best.i + 2];
+  canvas.dispatch('pointerdown', { button: 0, clientX: a.x, clientY: a.y, pointerId: 1 });
+  env.window.dispatch('pointermove', { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2, buttons: 1, pointerId: 1, target: canvas });
+  env.window.dispatch('pointermove', { clientX: b.x, clientY: b.y, buttons: 1, pointerId: 1, target: canvas });
+  const hud = vp.getViewState().modalText;
+  const mid = toYawPitchRoll(ctx.track.keyframes[0].pose.rotation);
+  assert.ok(Math.abs(mid[1] - start[1]) > 0.5, 'pitch must change');
+  assert.ok(Math.abs(mid[0] - start[0]) < 1e-6 && Math.abs(mid[2] - start[2]) < 1e-6, 'yaw and roll must stay');
+  assert.match(hud, /^旋轉 Yaw 35\.0° {2}Pitch /);
+  assert.match(hud, /Roll 6\.0°/);
+  assert.match(hud, /ΔPitch [+−]/);
+  env.window.dispatch('keydown', { key: 'Escape', preventDefault() {}, target: canvas });
+  assert.deepEqual(toYawPitchRoll(ctx.track.keyframes[0].pose.rotation).map(v => +v.toFixed(6)), start.map(v => +v.toFixed(6)));
+  env.window.dispatch('pointerup', { pointerId: 1 });
+});
+
+test('rotate gimbal rings follow the camera yaw but not its pitch', () => {
+  const { vp, ctx } = makeGizmoViewport();
+  vp.setTransformMode('rotate');
+  const ringShape = () => {
+    const r = vp.getHandleScreenPoints().rings;
+    return JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, pts]) => [k, pts.slice(0, 6).map(p => [Math.round(p.x), Math.round(p.y)])])));
+  };
+  const base = ringShape();
+  ctx.track.keyframes[0].pose.rotation = fromYawPitchRoll(35, 40, 6);
+  vp.update({ track: ctx.track });
+  const pitched = JSON.parse(ringShape()), original = JSON.parse(base);
+  assert.deepEqual(pitched.x, original.x, 'the pitch ring does not tilt with pitch');
+  assert.deepEqual(pitched.y, original.y, 'the yaw ring is world Y');
+  assert.notDeepEqual(pitched.z, original.z, 'the roll ring follows the forward axis');
+  ctx.track.keyframes[0].pose.rotation = fromYawPitchRoll(120, -12, 6);
+  vp.update({ track: ctx.track });
+  assert.notDeepEqual(JSON.parse(ringShape()).x, original.x, 'the pitch ring tilts with the yaw');
+});
+
+test('rotate modal keyboard: Y/X/Z pick the gimbal rings, typed degrees change that angle only, pitch is clamped', () => {
+  const { env, canvas, vp, ctx } = makeGizmoViewport();
+  canvas.focus();
+  const type = (...keys) => keys.forEach(key => env.window.dispatch('keydown', { key, preventDefault() {}, target: canvas }));
+  const angles = () => toYawPitchRoll(ctx.track.keyframes[0].pose.rotation);
+  type('r', 'x', '3', '0', 'Enter');
+  assert.deepEqual(angles().map(v => +v.toFixed(4)), [35, 18, 6]);
+  type('r', 'y', '2', '0');
+  assert.match(vp.getViewState().modalText, /Yaw 55\.0° {2}Pitch 18\.0° {2}Roll 6\.0° · ΔYaw \+20\.0°/);
+  type('Enter');
+  assert.deepEqual(angles().map(v => +v.toFixed(4)), [55, 18, 6]);
+  type('r', 'x', '9', '0', 'Enter');
+  assert.equal(+angles()[1].toFixed(4), 89.5);
+  type('r', 'x', 'x');
+  assert.match(vp.getViewState().modalText, /視圖軸/);
+  type('Escape');
+});
+
+test('mask box gizmo: G moves whole blocks along an axis, undo/cancel work, gizmo follows showGizmo', () => {
+  const { env, canvas, vp, ctx } = makeGizmoViewport();
+  assert.equal(vp.getHandleScreenPoints().maskGizmo, null, 'no mask gizmo while a keyframe is the selection');
+  vp.update({ selectedMaskId: 'b1', selectionKind: 'mask' });
+  const hp = vp.getHandleScreenPoints();
+  assert.ok(hp.maskGizmo, 'mask gizmo visible for a selected box');
+  assert.equal(hp.gizmo, null, 'the keyframe gizmo is hidden');
+  assert.equal(Object.keys(hp.maskGizmo.planes).length, 3);
+  assert.equal(hp.maskFaces.length, 6);
+  canvas.focus();
+  const type = (...keys) => keys.forEach(key => env.window.dispatch('keydown', { key, preventDefault() {}, target: canvas }));
+  type('g', 'x', '3');
+  assert.match(vp.getViewState().modalText, /移動遮罩盒/);
+  assert.deepEqual(ctx.boxes[0].min, [7, 60, 4]);
+  assert.deepEqual(ctx.boxes[0].max, [16, 69, 13]);
+  type('Enter');
+  assert.deepEqual(ctx.masks.finished, ['commit']);
+  type('g', 'y', '-2', 'Escape');
+  assert.deepEqual(ctx.boxes[0].min, [7, 60, 4]);
+  assert.equal(ctx.masks.finished.at(-1), 'cancel');
+  vp.update({ showGizmo: false });
+  assert.equal(vp.getHandleScreenPoints().maskGizmo, null);
+  vp.update({ showGizmo: true });
+  assert.ok(vp.getHandleScreenPoints().maskGizmo);
+});
+
+test('mask box gizmo: dragging an arrow with the mouse moves the box by whole blocks and a missed mouse-up ends the drag', () => {
+  const { env, canvas, vp, ctx } = makeGizmoViewport();
+  vp.update({ selectedMaskId: 'b1', selectionKind: 'mask' });
+  const g = vp.getHandleScreenPoints().maskGizmo;
+  const from = { x: g.center.x + (g.axes.x.x - g.center.x) * 0.93, y: g.center.y + (g.axes.x.y - g.center.y) * 0.93 };
+  canvas.dispatch('pointerdown', { button: 0, clientX: from.x, clientY: from.y, pointerId: 1 });
+  assert.match(vp.getViewState().modalText, /X 軸/);
+  env.window.dispatch('pointermove', { clientX: from.x + 40, clientY: from.y + (g.axes.x.y - g.center.y) * 40 / (g.axes.x.x - g.center.x), buttons: 1, pointerId: 1, target: canvas });
+  const moved = ctx.boxes[0].min[0] - 4;
+  assert.ok(Number.isInteger(moved) && moved !== 0, `moved by whole blocks (${moved})`);
+  assert.equal(ctx.boxes[0].max[0] - ctx.boxes[0].min[0], 9, 'size unchanged');
+  // The button was released over another window: the next move has no buttons and must end the drag.
+  env.window.dispatch('pointermove', { clientX: from.x + 80, clientY: from.y, buttons: 0, pointerId: 1, target: canvas });
+  assert.equal(vp.getViewState().modalText, '');
+  assert.equal(vp.getViewState().interacting, false);
+  assert.deepEqual(ctx.masks.finished, ['commit']);
+  const after = [...ctx.boxes[0].min];
+  env.window.dispatch('pointermove', { clientX: from.x + 120, clientY: from.y, buttons: 0, pointerId: 1, target: canvas });
+  assert.deepEqual(ctx.boxes[0].min, after, 'a later hover must not drag the box');
+});
+
+test('a view orbit whose mouse-up was lost stops orbiting on the next move without buttons', () => {
+  const { env, canvas, vp } = makeGizmoViewport();
+  const cam = () => JSON.stringify(vp.getViewState().activeCamera.position.map(v => +v.toFixed(3)));
+  canvas.dispatch('pointerdown', { button: 1, clientX: 300, clientY: 200, pointerId: 1 });
+  env.window.dispatch('pointermove', { clientX: 340, clientY: 210, buttons: 4, pointerId: 1, target: canvas });
+  const orbited = cam();
+  assert.equal(vp.getViewState().interacting, true);
+  env.window.dispatch('pointermove', { clientX: 400, clientY: 230, buttons: 0, pointerId: 1, target: canvas });
+  assert.equal(vp.getViewState().interacting, false);
+  assert.equal(cam(), orbited);
+  env.window.dispatch('pointermove', { clientX: 460, clientY: 250, buttons: 0, pointerId: 1, target: canvas });
+  assert.equal(cam(), orbited);
 });

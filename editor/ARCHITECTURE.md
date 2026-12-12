@@ -16,6 +16,7 @@ editor/
 │       │   ├── math3d.js           # 3D 相機投影、向量與矩陣運算
 │       │   ├── follow.js           # 空拍機跟隨路徑規劃、避障（Viterbi）、烘焙
 │       │   ├── mask.ts             # 方塊遮罩時間區間 [from, to) 判斷、座標正規化與 bridge payload 轉換
+│       │   ├── gimbal.js           # 視埠變形控制柄純數學：攝影機旋轉萬向環（Yaw／Pitch／Roll）、遮罩盒整格平移與 HUD 角度格式
 │       │   ├── terrain-live.js     # 即時區塊地形 mesh 解析與 newest-only loader
 │       │   └── client-preview.js   # MCRF v1（含深度）畫格容器解析
 │       ├── rendering/              # 命令式 Canvas／WebGL 繪圖器（演算法與配色獨立）

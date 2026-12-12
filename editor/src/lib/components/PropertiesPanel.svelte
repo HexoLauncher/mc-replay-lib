@@ -4,15 +4,12 @@
   import Copy from '@lucide/svelte/icons/copy';
   import Crosshair from '@lucide/svelte/icons/crosshair';
   import Diamond from '@lucide/svelte/icons/diamond';
-  import Film from '@lucide/svelte/icons/film';
   import List from '@lucide/svelte/icons/list';
   import LocateFixed from '@lucide/svelte/icons/locate-fixed';
-  import Upload from '@lucide/svelte/icons/upload';
   import { getEditor } from '../state/editor-view.svelte.js';
   import FollowPanel from './FollowPanel.svelte';
   import MaskPanel from './MaskPanel.svelte';
   import ReplayContext from './ReplayContext.svelte';
-  import { Badge } from './ui/badge/index.js';
   import { Button } from './ui/button/index.js';
   import { Input } from './ui/input/index.js';
   import Kbd from './ui/kbd.svelte';
@@ -92,22 +89,6 @@
                 class="mcr:pointer-events-none mcr:absolute mcr:right-1 mcr:top-1 mcr:h-1.5 mcr:w-1.5 mcr:rounded-full mcr:bg-[#f15800]"
               ></span>
             {/if}
-          </TabsTrigger>
-        </span>
-      {/snippet}
-    </Tip>
-
-    <Tip text="參考影片" side="left">
-      {#snippet children(props)}
-        <span {...props} class="mcr:inline-flex">
-          <TabsTrigger
-            data-control="tabVideo"
-            data-prop-tab="viewVideoPane"
-            value="viewVideoPane"
-            aria-label="參考影片"
-            class="mcr:relative mcr:h-8 mcr:w-8 mcr:p-0 mcr:data-[state=active]:bg-primary-soft mcr:data-[state=active]:text-primary mcr:data-[state=active]:shadow-[inset_2px_0_0_var(--mcr-primary)]"
-          >
-            <Film class="mcr:h-4 mcr:w-4" />
           </TabsTrigger>
         </span>
       {/snippet}
@@ -257,63 +238,6 @@
       class="prop-pane mcr:flex mcr:min-h-0 mcr:flex-1 mcr:flex-col mcr:overflow-hidden mcr:data-[state=inactive]:hidden"
     >
       <MaskPanel />
-    </TabsContent>
-
-    <TabsContent
-      value="viewVideoPane"
-      data-control="viewVideoPane"
-      class="prop-pane mcr:flex mcr:min-h-0 mcr:flex-1 mcr:flex-col mcr:overflow-hidden mcr:data-[state=inactive]:hidden"
-    >
-      <div class="mcr:flex mcr:h-8 mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border mcr:bg-popover mcr:px-3">
-        <Film class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-        <span class="mcr:text-xs mcr:font-semibold mcr:text-foreground">參考影片</span>
-      </div>
-      <div class="mcr:flex mcr:min-h-0 mcr:flex-1 mcr:flex-col mcr:gap-2.5 mcr:overflow-y-auto mcr:p-2.5">
-        <Button
-          data-control="attachVideo"
-          variant="default"
-          size="sm"
-          class="mcr:w-full"
-          onclick={() => editor.refs.videoFile?.click()}
-        >
-          <Upload class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-          <span>載入影片檔…</span>
-        </Button>
-        <input
-          data-control="videoFile"
-          type="file"
-          accept="video/*"
-          hidden
-          bind:this={editor.refs.videoFile}
-          onchange={event => editor.attachVideoFile(event)}
-        >
-        <div class="mcr:relative mcr:aspect-video mcr:w-full mcr:overflow-hidden mcr:rounded-md mcr:border mcr:border-border mcr:bg-row">
-          <video
-            data-control="referenceVideo"
-            preload="metadata"
-            playsinline
-            class="mcr:h-full mcr:w-full mcr:object-contain"
-            bind:this={editor.refs.referenceVideo}
-            onloadedmetadata={() => editor.syncVideo()}
-          ></video>
-          <div class="mcr:pointer-events-none mcr:absolute mcr:inset-x-2 mcr:bottom-2 mcr:flex mcr:flex-col mcr:items-start mcr:gap-1">
-            <Badge data-control="videoLabel" variant="outline" class="mcr:bg-popover/85 mcr:text-[10px]">
-              {editor.panel.videoLabel}
-            </Badge>
-            <Badge
-              data-control="videoStale"
-              variant="outline"
-              hidden={!editor.panel.videoStale}
-              class="mcr:border-warning/60 mcr:bg-warning/15 mcr:text-[10px] mcr:text-warning"
-            >
-              路徑已修改 · 影片需重新輸出
-            </Badge>
-          </div>
-        </div>
-        <p class="mcr:text-[11px] mcr:leading-relaxed mcr:text-muted-foreground">
-          參考影片會跟著輸出時間同步播放，方便對照成品。
-        </p>
-      </div>
     </TabsContent>
   </div>
 </Tabs>

@@ -11,7 +11,18 @@ import type {
 
 export type ResolutionPreset = '720p' | '1080p' | '1440p' | '2160p' | 'custom';
 export type ExportRangeMode = 'track' | 'trim' | 'custom';
-export type ExportPhase = 'idle' | 'saving' | 'reopening' | 'pushing_mask' | 'starting' | 'polling';
+export type ExportMaskMode = 'masked' | 'unmasked' | 'both';
+export type ExportPhase = 'idle' | 'saving' | 'reopening' | 'pushing_mask' | 'starting' | 'polling' | 'restoring_mask';
+
+export interface ExportCompletedOutput {
+  label: string | null;
+  path: string;
+}
+
+export interface ExportSettingsStorage {
+  read(): Record<string, unknown>;
+  write(value: { lastDir: string }): void;
+}
 
 export const RESOLUTION_PRESETS: Record<Exclude<ResolutionPreset, 'custom'>, [number, number]> = {
   '720p': [1280, 720],
@@ -36,18 +47,71 @@ function formatTimestamp(now = new Date()): string {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
 
-export function buildDefaultOutputPath(recordingPath: string | null | undefined, now = new Date()): string {
+/** Splits a Windows or POSIX file path into its parent folder and base file name. */
+export function splitOutputPath(fullPath: string | null | undefined): { dir: string; fileName: string } {
+  const raw = (fullPath ?? '').trim();
+  if (!raw) return { dir: '', fileName: '' };
+  const slashIdx = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+  if (slashIdx < 0) return { dir: '', fileName: raw };
+  const fileName = raw.slice(slashIdx + 1);
+  let dir = raw.slice(0, slashIdx);
+  if (!dir && raw.startsWith('/')) {
+    dir = '/';
+  } else if (/^[A-Za-z]:$/.test(dir)) {
+    dir = `${dir}\\`;
+  }
+  return { dir, fileName };
+}
+
+/** Joins an output folder and file name using the folder's separator (Windows or POSIX) and ensures `.mp4`. */
+export function joinOutputPath(dir: string | null | undefined, fileName: string | null | undefined): string {
+  const cleanDir = (dir ?? '').trim();
+  let cleanName = (fileName ?? '').trim().replace(/^[\\/]+/, '');
+  if (!cleanName) return '';
+  if (!/\.mp4$/i.test(cleanName)) cleanName += '.mp4';
+  if (!cleanDir) return cleanName;
+
+  if (cleanDir === '/') return `/${cleanName}`;
+  if (/^[A-Za-z]:[\\/]*$/.test(cleanDir)) {
+    return `${cleanDir.slice(0, 2)}\\${cleanName}`;
+  }
+  const isWindows = cleanDir.includes('\\') || /^[A-Za-z]:/.test(cleanDir);
+  const sep = isWindows ? '\\' : '/';
+  const trimmedDir = cleanDir.replace(/[\\/]+$/, '');
+  return `${trimmedDir}${sep}${cleanName}`;
+}
+
+/** Inserts a suffix (e.g. `_mask` or `_full`) before `.mp4` (or appends `.mp4` if absent). */
+export function withOutputSuffix(fullPath: string, suffix: string): string {
+  const raw = fullPath.trim();
+  if (!raw) return '';
+  if (/\.mp4$/i.test(raw)) {
+    return raw.replace(/\.mp4$/i, `${suffix}.mp4`);
+  }
+  return `${raw}${suffix}.mp4`;
+}
+
+export function buildDefaultOutputParts(
+  recordingPath: string | null | undefined,
+  savedDir?: string | null,
+  now = new Date(),
+): { dir: string; fileName: string } {
   const stamp = formatTimestamp(now);
+  const preferredDir = (savedDir ?? '').trim();
   const raw = (recordingPath ?? '').trim();
-  if (!raw) return `render-${stamp}.mp4`;
-  const sep = raw.includes('\\') ? '\\' : '/';
+  if (!raw) return { dir: preferredDir, fileName: `render-${stamp}.mp4` };
   const clean = raw.replace(/[\\/]+$/, '');
-  const slashIdx = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
-  const dir = slashIdx >= 0 ? clean.slice(0, slashIdx) : '';
-  const base = slashIdx >= 0 ? clean.slice(slashIdx + 1) : clean;
+  const { dir: recDir, fileName: base } = splitOutputPath(clean);
   const stem = base.replace(/\.(mcpr|zip)$/i, '') || 'replay';
-  const fileName = `${stem}-${stamp}.mp4`;
-  return dir ? `${dir}${sep}${fileName}` : fileName;
+  return {
+    dir: preferredDir || recDir,
+    fileName: `${stem}-${stamp}.mp4`,
+  };
+}
+
+export function buildDefaultOutputPath(recordingPath: string | null | undefined, now = new Date()): string {
+  const { dir, fileName } = buildDefaultOutputParts(recordingPath, null, now);
+  return joinOutputPath(dir, fileName);
 }
 
 export function formatDurationCompact(ms: number | null | undefined): string {
@@ -124,10 +188,32 @@ export interface StartExportContext {
   trimStartSec: string | number;
   trimEndSec: string | number;
   previewQuickModePending?: boolean;
+  pollIntervalMs?: number;
   onSaved?: () => void;
   onStatus?: (message: string) => void;
   onQuickIndexing?: () => void;
   onFinished?: () => void;
+}
+
+interface ExportPass {
+  label: string | null;
+  output: string;
+  mask: MaskSchedule;
+  clearsMask: boolean;
+}
+
+interface ActiveRun {
+  ctx: StartExportContext;
+  passes: ExportPass[];
+  passIndex: number;
+  width: number;
+  height: number;
+  fps: number;
+  startMs: number;
+  endMs: number;
+  originalMask: MaskSchedule;
+  maskModified: boolean;
+  pollIntervalMs: number;
 }
 
 /** How long the done/cancelled chip stays in the status bar. */
@@ -135,17 +221,23 @@ export const CHIP_EXPIRY_MS = 10_000;
 
 export class ExportState {
   dialogOpen = $state(false);
-  outputPath = $state('');
+  outputDir = $state('');
+  outputName = $state('');
   resolutionPreset = $state<ResolutionPreset>('1080p');
   width = $state(1920);
   height = $state(1080);
   fps = $state<24 | 30 | 60>(60);
   rangeMode = $state<ExportRangeMode>('track');
+  maskMode = $state<ExportMaskMode>('both');
   customStartSec = $state('0');
   customEndSec = $state('10');
 
   phase = $state<ExportPhase>('idle');
   job = $state<ExportStatus>(idleJob());
+  stepIndex = $state(0);
+  stepTotal = $state(1);
+  stepLabel = $state<string | null>(null);
+  completedOutputs = $state<ExportCompletedOutput[]>([]);
   localError = $state<string | null>(null);
   quickIndexing = $state(false);
   quickIndexingDetail = $state<string | null>(null);
@@ -155,8 +247,22 @@ export class ExportState {
 
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
   #chipTimer: ReturnType<typeof setTimeout> | null = null;
+  #storage: ExportSettingsStorage | null = null;
+  #savedDir = '';
   #lastRecordingPath = '';
+  #activeRun: ActiveRun | null = null;
   #disposed = false;
+
+  get outputPath(): string {
+    return joinOutputPath(this.outputDir, this.outputName);
+  }
+
+  set outputPath(value: string) {
+    const { dir, fileName } = splitOutputPath(value);
+    this.outputDir = dir;
+    this.outputName = fileName;
+    if (dir) this.#persistDir(dir);
+  }
 
   readonly isRunning = $derived(
     this.phase !== 'idle'
@@ -176,6 +282,10 @@ export class ExportState {
     this.job.frames > 0 ? Math.min(1, Math.max(0, this.job.frame / this.job.frames)) : 0,
   );
 
+  readonly primaryOutput = $derived<string | null>(
+    this.completedOutputs[0]?.path || this.job.output || this.outputPath || null,
+  );
+
   readonly etaMs = $derived.by<number | null>(() => {
     if (this.job.frame <= 0 || this.job.frames <= this.job.frame || this.job.elapsed_ms <= 0) {
       return null;
@@ -185,23 +295,62 @@ export class ExportState {
   });
 
   readonly phaseLabel = $derived.by(() => {
+    const stepPrefix = this.stepTotal > 1 && this.stepIndex > 0 && this.isRunning
+      ? `${this.stepIndex}/${this.stepTotal}${this.stepLabel ? ` ${this.stepLabel}` : ''} · `
+      : '';
     switch (this.phase) {
-      case 'saving': return '正在儲存攝影機路徑與遮罩…';
-      case 'reopening': return '正在讓預覽客戶端重新載入錄影…';
-      case 'pushing_mask': return '正在套用方塊遮罩…';
-      case 'starting': return '正在啟動影片輸出…';
+      case 'saving': return `${stepPrefix}正在儲存攝影機路徑與遮罩…`;
+      case 'reopening': return `${stepPrefix}正在讓預覽客戶端重新載入錄影…`;
+      case 'pushing_mask': return `${stepPrefix}正在套用方塊遮罩…`;
+      case 'starting': return `${stepPrefix}正在啟動影片輸出…`;
+      case 'restoring_mask': return '正在還原方塊遮罩設定…';
       default: break;
     }
     switch (this.job.state) {
-      case 'preparing': return '正在準備算繪環境…';
-      case 'rendering': return '正在算繪影格…';
-      case 'encoding': return '正在編碼影片…';
-      case 'done': return '影片輸出完成';
+      case 'preparing': return `${stepPrefix}正在準備算繪環境…`;
+      case 'rendering': return `${stepPrefix}正在算繪影格…`;
+      case 'encoding': return `${stepPrefix}正在編碼影片…`;
+      case 'done': return this.completedOutputs.length > 1 ? `影片輸出完成（共 ${this.completedOutputs.length} 個檔案）` : '影片輸出完成';
       case 'failed': return '影片輸出失敗';
       case 'cancelled': return '已取消影片輸出';
       default: return '待命';
     }
   });
+
+  attachStorage(storage: ExportSettingsStorage) {
+    this.#storage = storage;
+    try {
+      const saved = storage.read();
+      this.#savedDir = typeof saved.lastDir === 'string' ? saved.lastDir.trim() : '';
+    } catch {
+      this.#savedDir = '';
+    }
+  }
+
+  #persistDir(dir: string) {
+    const clean = dir.trim();
+    if (!clean) return;
+    this.#savedDir = clean;
+    this.#storage?.write({ lastDir: clean });
+  }
+
+  setOutputDir(dir: string) {
+    this.outputDir = dir;
+    if (dir.trim()) this.#persistDir(dir);
+  }
+
+  resolvedOutputs(hasMaskBoxes: boolean): ExportCompletedOutput[] {
+    const base = this.outputPath;
+    if (!base) return [];
+    if (!hasMaskBoxes) return [{ label: null, path: base }];
+    if (this.maskMode === 'both') {
+      return [
+        { label: '套用遮罩', path: withOutputSuffix(base, '_mask') },
+        { label: '無遮罩', path: withOutputSuffix(base, '_full') },
+      ];
+    }
+    return [{ label: this.maskMode === 'masked' ? '套用遮罩' : '無遮罩', path: base }];
+  }
 
   openDialog(
     recordingPath: string | null | undefined,
@@ -211,9 +360,11 @@ export class ExportState {
     trimEndSec: string | number,
   ) {
     const rec = (recordingPath ?? '').trim();
-    if (!this.isRunning && (!this.outputPath || rec !== this.#lastRecordingPath)) {
+    if (!this.isRunning && (!this.outputName || rec !== this.#lastRecordingPath)) {
       const [replayStartMs, replayEndMs] = trackReplayRangeMs(track, trackDurationMs);
-      this.outputPath = buildDefaultOutputPath(rec);
+      const { dir, fileName } = buildDefaultOutputParts(rec, this.#savedDir);
+      this.outputDir = dir;
+      this.outputName = fileName;
       this.customStartSec = (replayStartMs / 1000).toFixed(2);
       this.customEndSec = (replayEndMs / 1000).toFixed(2);
       this.#lastRecordingPath = rec;
@@ -230,6 +381,10 @@ export class ExportState {
   resetResult() {
     if (this.isRunning) return;
     this.job = idleJob();
+    this.stepIndex = 0;
+    this.stepTotal = 1;
+    this.stepLabel = null;
+    this.completedOutputs = [];
     this.localError = null;
     this.quickIndexing = false;
     this.quickIndexingDetail = null;
@@ -273,6 +428,16 @@ export class ExportState {
     return [start, end];
   }
 
+  async pickDirectory(backend: EditorBackend) {
+    if (!backend.pickDirectory) return;
+    try {
+      const chosen = await backend.pickDirectory(this.outputDir || '');
+      if (chosen) this.setOutputDir(chosen);
+    } catch (err) {
+      this.localError = (err as Error).message || '無法開啟資料夾對話框';
+    }
+  }
+
   async pickPath(backend: EditorBackend) {
     if (!backend.pickSavePath) return;
     try {
@@ -303,6 +468,18 @@ export class ExportState {
     }
   }
 
+  async #restoreOriginalMask(run: ActiveRun) {
+    if (!run.maskModified || !run.ctx.backend.setMask || this.#disposed) return;
+    run.maskModified = false;
+    this.phase = 'restoring_mask';
+    try {
+      const payload = toBridgeMaskPayload(run.originalMask);
+      await run.ctx.backend.setMask(payload, run.ctx.signal.aborted ? undefined : run.ctx.signal);
+    } catch {
+      // Best-effort restore; do not mask original export error or cancellation.
+    }
+  }
+
   async start(ctx: StartExportContext) {
     if (this.isRunning) return;
     const { backend, signal, track, markers, maskSchedule, trackDurationMs, trimStartSec, trimEndSec } = ctx;
@@ -311,11 +488,13 @@ export class ExportState {
       return;
     }
 
-    const output = this.outputPath.trim();
+    const output = this.outputPath;
     if (!output) {
-      this.localError = '請輸入輸出影片路徑';
+      this.localError = '請輸入輸出檔案名稱';
       return;
     }
+    if (this.outputDir.trim()) this.#persistDir(this.outputDir);
+
     const width = Math.round(Number(this.width));
     const height = Math.round(Number(this.height));
     const fps = Math.round(Number(this.fps));
@@ -333,21 +512,54 @@ export class ExportState {
       return;
     }
 
+    const originalMask: MaskSchedule = structuredClone(maskSchedule);
+    const clearedMask: MaskSchedule = { mode: 'off', boxes: [] };
+    const hasBoxes = originalMask.boxes.length > 0;
+    const passes: ExportPass[] = !hasBoxes
+      ? [{ label: null, output, mask: originalMask, clearsMask: false }]
+      : this.maskMode === 'masked'
+        ? [{ label: '套用遮罩', output, mask: originalMask, clearsMask: false }]
+        : this.maskMode === 'unmasked'
+          ? [{ label: '無遮罩', output, mask: clearedMask, clearsMask: true }]
+          : [
+              { label: '套用遮罩', output: withOutputSuffix(output, '_mask'), mask: originalMask, clearsMask: false },
+              { label: '無遮罩', output: withOutputSuffix(output, '_full'), mask: clearedMask, clearsMask: true },
+            ];
+
     this.localError = null;
     this.quickIndexing = false;
     this.quickIndexingDetail = null;
     this.cancelling = false;
     this.chipExpired = false;
+    this.completedOutputs = [];
+    this.stepTotal = passes.length;
+    this.stepIndex = 1;
+    this.stepLabel = passes[0].label;
     this.#clearChipTimer();
-    this.job = { state: 'preparing', frame: 0, frames: 0, output, error: null, elapsed_ms: 0 };
+    this.job = { state: 'preparing', frame: 0, frames: 0, output: passes[0].output, error: null, elapsed_ms: 0 };
+
+    const run: ActiveRun = {
+      ctx,
+      passes,
+      passIndex: 0,
+      width,
+      height,
+      fps,
+      startMs,
+      endMs,
+      originalMask,
+      maskModified: false,
+      pollIntervalMs: ctx.pollIntervalMs ?? 500,
+    };
+    this.#activeRun = run;
 
     try {
-      // Step 1: Save camera track + markers + mask to the recording
+      // Step 1: Save camera track + markers + original mask to the recording
       this.phase = 'saving';
       const edits: ArchiveEdits = {
         camera_track: cleanTrackForExport(track),
         markers,
-        mask: maskSchedule,
+        mask: originalMask,
       };
       const saveResult = await backend.saveReplay(null, edits, signal);
       signal.throwIfAborted();
@@ -360,67 +572,86 @@ export class ExportState {
         signal.throwIfAborted();
       }
 
-      // Step 3: Push current mask schedule to bridge
-      if (backend.setMask) {
-        this.phase = 'pushing_mask';
-        const payload = toBridgeMaskPayload(maskSchedule);
-        try {
-          await backend.setMask(payload, signal);
-        } catch (err) {
-          const info = classifyMaskError(err);
-          const hasActiveBoxes = maskSchedule.mode !== 'off' && maskSchedule.boxes.some(b => b.enabled);
-          if (hasActiveBoxes) {
-            throw new Error(info.message);
-          }
-          // When mask is off/empty, allow export on bridges that don't implement /mask yet.
-        }
-        signal.throwIfAborted();
-      }
-
-      // Step 4: Start export
-      this.phase = 'starting';
-      await backend.startExport({
-        output,
-        width,
-        height,
-        fps,
-        start_ms: startMs,
-        end_ms: endMs,
-      }, signal);
-      signal.throwIfAborted();
-
-      // Step 5: Poll GET /api/preview/export every 500ms
-      this.phase = 'polling';
-      this.#schedulePoll(backend, signal, ctx.onStatus, ctx.onFinished, 200);
+      await this.#beginPass(run, 0);
     } catch (err) {
-      if (signal.aborted || this.#disposed) return;
-      const msg = (err as Error).message || String(err);
-      this.phase = 'idle';
-      if (isQuickIndexingError(err, Boolean(ctx.previewQuickModePending))) {
-        this.quickIndexing = true;
-        this.quickIndexingDetail = msg;
-        this.localError = null;
-        this.job = idleJob();
-        ctx.onStatus?.('Replay Mod 正在建立快速跳轉索引，完成後即可開始輸出影片');
-        ctx.onQuickIndexing?.();
-        ctx.onFinished?.();
-        return;
-      }
-      this.localError = msg;
-      this.job = { ...this.job, state: 'failed', error: msg };
-      ctx.onStatus?.(`影片輸出失敗：${msg}`);
-      ctx.onFinished?.();
+      await this.#handleRunError(run, err);
     }
   }
 
-  #schedulePoll(
-    backend: EditorBackend,
-    signal: AbortSignal,
-    onStatus?: (message: string) => void,
-    onFinished?: () => void,
-    delayMs = 500,
-  ) {
+  async #beginPass(run: ActiveRun, passIndex: number) {
+    const { backend, signal } = run.ctx;
+    const pass = run.passes[passIndex];
+    run.passIndex = passIndex;
+    this.stepIndex = passIndex + 1;
+    this.stepLabel = pass.label;
+    this.job = { state: 'preparing', frame: 0, frames: 0, output: pass.output, error: null, elapsed_ms: 0 };
+
+    // Push pass mask to bridge
+    if (backend.setMask) {
+      this.phase = 'pushing_mask';
+      const payload = toBridgeMaskPayload(pass.mask);
+      try {
+        await backend.setMask(payload, signal);
+        if (pass.clearsMask) run.maskModified = true;
+      } catch (err) {
+        const info = classifyMaskError(err);
+        const hasActiveBoxes = pass.mask.mode !== 'off' && pass.mask.boxes.some(b => b.enabled);
+        if (hasActiveBoxes || pass.clearsMask) {
+          throw new Error(info.message);
+        }
+        // When mask is off/empty, allow export on bridges that don't implement /mask yet.
+      }
+      signal.throwIfAborted();
+    }
+
+    // Start export on bridge
+    this.phase = 'starting';
+    await backend.startExport!({
+      output: pass.output,
+      width: run.width,
+      height: run.height,
+      fps: run.fps,
+      start_ms: run.startMs,
+      end_ms: run.endMs,
+    }, signal);
+    signal.throwIfAborted();
+
+    // Poll export status
+    this.phase = 'polling';
+    this.#schedulePoll(run, Math.min(200, run.pollIntervalMs));
+  }
+
+  async #handleRunError(run: ActiveRun, err: unknown) {
+    const { ctx } = run;
+    if (ctx.signal.aborted || this.#disposed) {
+      await this.#restoreOriginalMask(run);
+      this.#activeRun = null;
+      return;
+    }
+    await this.#restoreOriginalMask(run);
+    this.#activeRun = null;
+    const msg = (err as Error).message || String(err);
+    this.phase = 'idle';
+    this.cancelling = false;
+    if (isQuickIndexingError(err, Boolean(ctx.previewQuickModePending))) {
+      this.quickIndexing = true;
+      this.quickIndexingDetail = msg;
+      this.localError = null;
+      this.job = idleJob();
+      ctx.onStatus?.('Replay Mod 正在建立快速跳轉索引，完成後即可開始輸出影片');
+      ctx.onQuickIndexing?.();
+      ctx.onFinished?.();
+      return;
+    }
+    this.localError = msg;
+    this.job = { ...this.job, state: 'failed', error: msg };
+    ctx.onStatus?.(`影片輸出失敗：${msg}`);
+    ctx.onFinished?.();
+  }
+
+  #schedulePoll(run: ActiveRun, delayMs: number) {
     this.#stopPolling();
+    const { backend, signal, onStatus, onFinished } = run.ctx;
     if (this.#disposed || signal.aborted) return;
     this.#pollTimer = setTimeout(async () => {
       this.#pollTimer = null;
@@ -431,11 +662,41 @@ export class ExportState {
         this.job = next;
         const terminal = next.state === 'done' || next.state === 'failed' || next.state === 'cancelled' || next.state === 'idle';
         if (terminal) {
+          const pass = run.passes[run.passIndex];
+          if (next.state === 'done' && !this.cancelling) {
+            const finishedPath = next.output || pass.output;
+            this.completedOutputs = [...this.completedOutputs, { label: pass.label, path: finishedPath }];
+            if (run.passIndex + 1 < run.passes.length) {
+              try {
+                await this.#beginPass(run, run.passIndex + 1);
+              } catch (err) {
+                await this.#handleRunError(run, err);
+              }
+              return;
+            }
+            await this.#restoreOriginalMask(run);
+            this.#activeRun = null;
+            this.phase = 'idle';
+            this.cancelling = false;
+            this.#armChipExpiry();
+            onStatus?.(
+              this.completedOutputs.length > 1
+                ? `雙軌影片輸出完成（共 ${this.completedOutputs.length} 個檔案）`
+                : `影片輸出完成：${finishedPath}`,
+            );
+            onFinished?.();
+            return;
+          }
+
+          await this.#restoreOriginalMask(run);
+          this.#activeRun = null;
           this.phase = 'idle';
+          const wasCancelling = this.cancelling;
           this.cancelling = false;
-          if (next.state === 'done' || next.state === 'cancelled') this.#armChipExpiry();
-          if (next.state === 'done') {
-            onStatus?.(`影片輸出完成：${next.output || this.outputPath}`);
+          if (next.state === 'cancelled' || wasCancelling) {
+            this.job = { ...next, state: 'cancelled' };
+            this.#armChipExpiry();
+            onStatus?.('已取消影片輸出');
           } else if (next.state === 'failed') {
             if (isQuickIndexingError(next.error ?? '')) {
               this.quickIndexing = true;
@@ -446,22 +707,13 @@ export class ExportState {
             } else {
               onStatus?.(`影片輸出失敗：${next.error || '未知錯誤'}`);
             }
-          } else if (next.state === 'cancelled') {
-            onStatus?.('已取消影片輸出');
           }
           onFinished?.();
           return;
         }
-        this.#schedulePoll(backend, signal, onStatus, onFinished, 500);
+        this.#schedulePoll(run, run.pollIntervalMs);
       } catch (err) {
-        if (this.#disposed || signal.aborted) return;
-        const msg = (err as Error).message || String(err);
-        this.phase = 'idle';
-        this.cancelling = false;
-        this.localError = msg;
-        this.job = { ...this.job, state: 'failed', error: msg };
-        onStatus?.(`查詢輸出進度失敗：${msg}`);
-        onFinished?.();
+        await this.#handleRunError(run, err);
       }
     }, delayMs);
   }
@@ -480,6 +732,7 @@ export class ExportState {
 
   dispose() {
     this.#disposed = true;
+    this.#activeRun = null;
     this.#stopPolling();
     this.#clearChipTimer();
   }

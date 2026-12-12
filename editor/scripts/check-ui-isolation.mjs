@@ -145,9 +145,6 @@ try {
   assert.equal(layout.b, null);
   assert.equal(layout.standalone, null);
 
-  await control('a', 'videoFile').setInputFiles({ name: 'reference.webm', mimeType: 'video/webm', buffer: Buffer.from([0]) });
-  await page.waitForFunction(() => window.harness.counts().urls === 1);
-
   // Open a portaled dropdown menu in instance A, confirm it stays inside #a .mcr-portal-root (not document.body), then unmount A
   await root('a').locator('.menubar [role="menuitem"]').filter({ hasText: '檔案' }).click();
   await root('a').locator('.mcr-portal-root [data-control="openReplay"]').waitFor({ state: 'visible' });

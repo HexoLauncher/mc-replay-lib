@@ -10,12 +10,17 @@ import {
 } from '../core/math3d.js';
 import { buildChunkMesh, quadIndices, VERTEX_BYTES } from '../core/terrain-live.js';
 import { isBoxActiveAt } from '../core/mask.js';
+import {
+  GIMBAL_RINGS, GIZMO_PLANES, applyGimbalDelta, formatAbsoluteAngles, formatDelta,
+  gimbalFrame, gimbalRingPoints, maskBoxCenter, moveMaskBox, ringAngleToDelta,
+} from '../core/gimbal.js';
 
 const AXIS_COLORS = {
   x: '#ff3352',
   y: '#8bdc00',
   z: '#2890ff',
 };
+const MASK_FACE_HIT_RADIUS = 17;
 const AXIS_VECS = {
   x: [1, 0, 0],
   y: [0, 1, 0],
@@ -620,6 +625,12 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
   }
 
   function frameSelected() {
+    const maskBox = state.selectionKind === 'mask' && state.selectedMaskId
+      ? state.maskSchedule?.boxes?.find(b => b.id === state.selectedMaskId) : null;
+    if (maskBox) {
+      frameBounds([maskBox.min, maskBox.max.map(v => v + 1)]);
+      return;
+    }
     const key = state.track?.keyframes?.[state.selected];
     if (!key) return;
     const f = cameraBasis(key.pose.rotation).forward;
@@ -673,6 +684,35 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       centerChunk: [Math.floor(orbit.target[0] / 16), Math.floor(orbit.target[2] / 16)],
       spanBlocks: orbit.distance * 2,
       modalText: formatModalStatus(),
+    };
+  }
+
+  /**
+   * Screen-space (viewport CSS px) positions of every interactive handle, taken from the same
+   * geometry the hit test uses. For automation and tests; the editor UI does not call it.
+   */
+  function getHandleScreenPoints() {
+    const width = Math.max(1, wrapper.clientWidth), height = Math.max(1, wrapper.clientHeight);
+    const cam = getActiveViewCamera();
+    const xy = p => ({ x: p.x, y: p.y, inFront: p.inFront });
+    const gizmoPoints = (origin, planeNormals) => {
+      const gizmo = computeGizmoGeometry(origin, cam, width, height);
+      if (!gizmo) return null;
+      return {
+        center: xy(gizmo.center),
+        axes: Object.fromEntries(gizmo.axes.map(a => [a.axis, xy(a.tip)])),
+        planes: Object.fromEntries(gizmo.planes.filter(pl => planeNormals.includes(pl.normal)).map(pl => [pl.normal, { x: pl.mid.x, y: pl.mid.y, inFront: pl.inFront }])),
+      };
+    };
+    const key = state.track?.keyframes?.[state.selected];
+    const maskBox = selectedMaskBox();
+    return {
+      width, height,
+      keyframes: (state.track?.keyframes ?? []).map(k => xy(projectPoint(k.pose.position, cam, width, height))),
+      gizmo: key && transformMode === 'move' && state.showGizmo && !maskBox && viewMode !== 'camera' ? gizmoPoints(key.pose.position, ['y']) : null,
+      rings: Object.fromEntries(rotationRings(cam, width, height).map(r => [r.axis, r.points.map(xy)])),
+      maskGizmo: maskGizmoBox() ? gizmoPoints(maskBoxCenter(maskGizmoBox()), ['x', 'y', 'z']) : null,
+      maskFaces: maskBox ? maskFaceHandles(maskBox).map(f => ({ id: f.id, ...xy(projectPoint(f.center, cam, width, height)) })) : [],
     };
   }
 
@@ -851,10 +891,13 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
         ? `${modal.local ? '局部' : '全域'} ${modal.plane ? `平面 ¬${modal.axis.toUpperCase()}` : `${modal.axis.toUpperCase()} 軸`}`
         : '視角平面';
       const numStr = modal.numInput ? ` [輸入: ${modal.numInput}]` : '';
-      return `移動 Grab (${constraintName})${numStr}: Δ(${d[0].toFixed(2)}, ${d[1].toFixed(2)}, ${d[2].toFixed(2)}) · LMB/Enter 確認 · RMB/Esc 取消 · X/Y/Z 鎖定軸 · Shift+軸 鎖定平面`;
+      return `${modal.maskBoxId ? '移動遮罩盒（整格吸附）' : '移動'} Grab (${constraintName})${numStr}: Δ(${d[0].toFixed(2)}, ${d[1].toFixed(2)}, ${d[2].toFixed(2)}) · LMB/Enter 確認 · RMB/Esc 取消 · X/Y/Z 鎖定軸 · Shift+軸 鎖定平面`;
     }
     if (modal.kind === 'rotate') {
-      return `旋轉 ${modal.axis ? `${modal.local ? '自身' : '世界'} ${modal.axis.toUpperCase()}` : '視圖軸'} ${modal.angle.toFixed(1)}° · X/Y/Z 鎖軸，連按切換自身軸 · Ctrl 吸附 · Enter 確認 / Esc 取消`;
+      const ring = modal.axis ? GIMBAL_RINGS[modal.axis] : null;
+      const numStr = modal.numInput ? ` [輸入: ${modal.numInput}]` : '';
+      const change = ring ? `Δ${ring.label} ${formatDelta(modal.delta)}` : `視圖軸 Δ${formatDelta(modal.delta)}`;
+      return `旋轉 ${formatAbsoluteAngles(modal.angles)} · ${change}${numStr} · X=Pitch（偏航後的右軸） Y=Yaw（世界 Y 軸） Z=Roll（前向軸），再按一次回到視圖軸 · Shift 微調 · Ctrl 吸附 5° · Enter 確認 / Esc 取消`;
     }
     if (modal.kind === 'fly') {
       return `飛行導覽 Fly (速度 ${flySpeed.toFixed(0)} m/s) · WASD 移動 · E/Space 上升 · Q/C 下降 · 滾輪調速 · LMB/Enter 確認 · RMB/Esc 取消`;
@@ -1293,27 +1336,116 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       return { axis, color: AXIS_COLORS[axis], tipWorld, tip };
     });
 
-    // Ground XZ plane handle
-    const pXZ = projectPoint(
-      add3(origin, add3(scale3(AXIS_VECS.x, worldLen * 0.32), scale3(AXIS_VECS.z, worldLen * 0.32))),
-      cam, width, height,
-    );
-    return { origin, center, worldLen, axes, pXZ };
+    // Plane squares (one per normal axis), each spanning 0.32 of the arrow length in its two axes.
+    const planes = GIZMO_PLANES.map(({ normal, axes: [a, b] }) => {
+      const at = (ka, kb) => projectPoint(
+        add3(origin, add3(scale3(AXIS_VECS[a], worldLen * ka), scale3(AXIS_VECS[b], worldLen * kb))), cam, width, height);
+      const pa = at(0.32, 0), pb = at(0, 0.32), far = at(0.32, 0.32);
+      return {
+        normal, pa, pb, far, color: AXIS_COLORS[normal],
+        inFront: pa.inFront && pb.inFront && far.inFront,
+        mid: { x: (center.x + far.x) / 2, y: (center.y + far.y) / 2 },
+      };
+    });
+    return { origin, center, worldLen, axes, planes, pXZ: planes[0].far };
   }
 
+  /** Draws the translate gizmo (axis arrows, plane squares, centre disc) at a projected origin. */
+  function drawMoveGizmo(gizmo, planeNormals) {
+    for (const plane of gizmo.planes) {
+      if (!planeNormals.includes(plane.normal) || !plane.inFront) continue;
+      const hovered = hoverInfo?.kind === 'gizmoPlane' && hoverInfo.axis === plane.normal;
+      hudCtx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.4)' : `${plane.color}38`;
+      hudCtx.strokeStyle = plane.color;
+      hudCtx.lineWidth = hovered ? 1.8 : 1.2;
+      hudCtx.beginPath();
+      hudCtx.moveTo(gizmo.center.x, gizmo.center.y);
+      hudCtx.lineTo(plane.pa.x, plane.pa.y);
+      hudCtx.lineTo(plane.far.x, plane.far.y);
+      hudCtx.lineTo(plane.pb.x, plane.pb.y);
+      hudCtx.closePath();
+      hudCtx.fill();
+      hudCtx.stroke();
+    }
+
+    for (const a of gizmo.axes) {
+      if (!a.tip.inFront) continue;
+      const hovered = hoverInfo?.kind === 'gizmoAxis' && hoverInfo.axis === a.axis;
+      hudCtx.strokeStyle = hovered ? '#ffffff' : a.color;
+      hudCtx.fillStyle = hovered ? '#ffffff' : a.color;
+      hudCtx.lineWidth = hovered ? 3.2 : 2.4;
+      hudCtx.beginPath();
+      hudCtx.moveTo(gizmo.center.x, gizmo.center.y);
+      hudCtx.lineTo(a.tip.x, a.tip.y);
+      hudCtx.stroke();
+
+      // Arrowhead cone in screen space
+      const dx = a.tip.x - gizmo.center.x, dy = a.tip.y - gizmo.center.y;
+      const L = Math.hypot(dx, dy) || 1;
+      const ux = dx / L, uy = dy / L;
+      hudCtx.beginPath();
+      hudCtx.moveTo(a.tip.x + ux * 4, a.tip.y + uy * 4);
+      hudCtx.lineTo(a.tip.x - ux * 9 - uy * 4.5, a.tip.y - uy * 9 + ux * 4.5);
+      hudCtx.lineTo(a.tip.x - ux * 9 + uy * 4.5, a.tip.y - uy * 9 - ux * 4.5);
+      hudCtx.closePath();
+      hudCtx.fill();
+    }
+
+    // Centre view-plane ring
+    hudCtx.fillStyle = hoverInfo?.kind === 'gizmoFree' ? 'rgba(255,255,255,0.45)' : 'rgba(30,30,30,0.6)';
+    hudCtx.strokeStyle = '#ffffff';
+    hudCtx.lineWidth = 1.8;
+    hudCtx.beginPath();
+    hudCtx.arc(gizmo.center.x, gizmo.center.y, 7.5, 0, Math.PI * 2);
+    hudCtx.fill();
+    hudCtx.stroke();
+  }
+
+  /** Hit test of the translate gizmo; `planeNormals` picks which plane squares are live. */
+  function hitMoveGizmo(gizmo, x, y, planeNormals, origin, extra = {}) {
+    if (Math.hypot(x - gizmo.center.x, y - gizmo.center.y) <= 10) {
+      return { kind: 'gizmoFree', origin, ...extra };
+    }
+    for (const a of gizmo.axes) {
+      if (!a.tip.inFront) continue;
+      if (distToSegment2D(x, y, gizmo.center.x, gizmo.center.y, a.tip.x, a.tip.y) <= 8) {
+        return { kind: 'gizmoAxis', axis: a.axis, origin, ...extra };
+      }
+    }
+    for (const plane of gizmo.planes) {
+      if (planeNormals.includes(plane.normal) && plane.inFront && Math.hypot(x - plane.mid.x, y - plane.mid.y) <= 13) {
+        return { kind: 'gizmoPlane', axis: plane.normal, origin, ...extra };
+      }
+    }
+    return null;
+  }
+
+  /** The mask box that owns the selection (and its handles), when the viewport should show them. */
+  function selectedMaskBox() {
+    if (!state.showMasks || !state.selectedMaskId || viewMode === 'camera') return null;
+    if (state.selectionKind === 'keyframe') return null;
+    return state.maskSchedule?.boxes?.find(b => b.id === state.selectedMaskId) ?? null;
+  }
+
+  /** Mask box that currently shows the translate gizmo (Move tool, gizmo visible, no modal running). */
+  function maskGizmoBox() {
+    if (!state.showGizmo || modal || transformMode !== 'move') return null;
+    return selectedMaskBox();
+  }
+
+  /** Yaw (world Y), Pitch (yawed right axis) and Roll (forward axis) rings of the selected camera key. */
   function rotationRings(cam, width, height) {
     const key = state.track?.keyframes?.[state.selected];
     if (!key || transformMode !== 'rotate' || !state.showGizmo || viewMode === 'camera' || modal) return [];
     const gizmo = computeGizmoGeometry(key.pose.position, cam, width, height);
     if (!gizmo) return [];
-    return ['x', 'y', 'z'].map(axis => {
-      const [u, v] = ['x', 'y', 'z'].filter(a => a !== axis).map(a => AXIS_VECS[a]);
-      const points = Array.from({ length: 65 }, (_, i) => {
-        const a = i * Math.PI / 32;
-        return projectPoint(add3(key.pose.position, scale3(add3(scale3(u, Math.cos(a)), scale3(v, Math.sin(a))), gizmo.worldLen)), cam, width, height);
-      });
-      return { axis, points };
-    });
+    const frame = gimbalFrame(key.pose.rotation);
+    return ['y', 'x', 'z'].map(axis => ({
+      axis,
+      label: GIMBAL_RINGS[axis].label,
+      points: gimbalRingPoints(frame, axis, key.pose.position, gizmo.worldLen)
+        .map(point => projectPoint(point, cam, width, height)),
+    }));
   }
 
   function computeNavGizmo(cam, width) {
@@ -1480,12 +1612,12 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
           hudCtx.fillText(label, p.x - tw / 2, p.y);
         }
 
-        if (isSel && viewMode !== 'camera' && !modal) {
+        if (isSel && viewMode !== 'camera' && !modal && selectedMaskBox()?.id === box.id) {
           for (const face of maskFaceHandles(box)) {
             const fp = projectPoint(face.center, cam, width, height);
             if (!fp.inFront) continue;
             const hovered = hoverInfo?.kind === 'maskFace' && hoverInfo.boxId === box.id && hoverInfo.face.id === face.id;
-            const sz = hovered ? 5.5 : 4.2;
+            const sz = hovered ? 8 : 6;
             hudCtx.fillStyle = hovered ? '#ffaa40' : '#1e1e1e';
             hudCtx.strokeStyle = hovered ? '#ffffff' : (active ? '#ffaa40' : '#f15800');
             hudCtx.lineWidth = hovered ? 1.8 : 1.4;
@@ -1518,65 +1650,27 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
         hudCtx.moveTo(a.x, a.y); hudCtx.lineTo(b.x, b.y);
       }
       hudCtx.stroke();
+      const tag = ring.points[6];
+      if (tag?.inFront) {
+        hudCtx.font = '600 10px Inter, "Segoe UI", sans-serif';
+        hudCtx.fillStyle = AXIS_COLORS[ring.axis];
+        hudCtx.fillText(ring.label, tag.x + 6, tag.y - 4);
+      }
     }
     // 5. 3D Transform Move Gizmo on Selected Target
-    if (transformMode === 'move' && state.showGizmo && viewMode !== 'camera' && !modal && selKey) {
+    if (transformMode === 'move' && state.showGizmo && viewMode !== 'camera' && !modal && selKey && !selectedMaskBox()) {
       const gizmoOrigin = activeHandleTarget
         ? (selKey[`position_${activeHandleTarget.side}`] ?? selKey.pose.position)
         : selKey.pose.position;
       const gizmo = computeGizmoGeometry(gizmoOrigin, cam, width, height);
-      if (gizmo) {
-        // XZ horizontal plane square
-        if (gizmo.pXZ.inFront) {
-          const axX = gizmo.axes[0].tip, axZ = gizmo.axes[2].tip, c = gizmo.center;
-          const qx = c.x + (axX.x - c.x) * 0.32, qy = c.y + (axX.y - c.y) * 0.32;
-          const rx = c.x + (axZ.x - c.x) * 0.32, ry = c.y + (axZ.y - c.y) * 0.32;
-          hudCtx.fillStyle = hoverInfo?.kind === 'gizmoPlane' ? 'rgba(139, 220, 0, 0.48)' : 'rgba(139, 220, 0, 0.22)';
-          hudCtx.strokeStyle = '#8bdc00';
-          hudCtx.lineWidth = 1.2;
-          hudCtx.beginPath();
-          hudCtx.moveTo(c.x, c.y);
-          hudCtx.lineTo(qx, qy);
-          hudCtx.lineTo(gizmo.pXZ.x, gizmo.pXZ.y);
-          hudCtx.lineTo(rx, ry);
-          hudCtx.closePath();
-          hudCtx.fill();
-          hudCtx.stroke();
-        }
+      if (gizmo) drawMoveGizmo(gizmo, ['y']);
+    }
 
-        // X, Y, Z Axis Arrows
-        for (const a of gizmo.axes) {
-          if (!a.tip.inFront) continue;
-          const hovered = hoverInfo?.kind === 'gizmoAxis' && hoverInfo.axis === a.axis;
-          hudCtx.strokeStyle = hovered ? '#ffffff' : a.color;
-          hudCtx.fillStyle = hovered ? '#ffffff' : a.color;
-          hudCtx.lineWidth = hovered ? 3.2 : 2.4;
-          hudCtx.beginPath();
-          hudCtx.moveTo(gizmo.center.x, gizmo.center.y);
-          hudCtx.lineTo(a.tip.x, a.tip.y);
-          hudCtx.stroke();
-
-          // Arrowhead cone in screen space
-          const dx = a.tip.x - gizmo.center.x, dy = a.tip.y - gizmo.center.y;
-          const L = Math.hypot(dx, dy) || 1;
-          const ux = dx / L, uy = dy / L;
-          hudCtx.beginPath();
-          hudCtx.moveTo(a.tip.x + ux * 4, a.tip.y + uy * 4);
-          hudCtx.lineTo(a.tip.x - ux * 9 - uy * 4.5, a.tip.y - uy * 9 + ux * 4.5);
-          hudCtx.lineTo(a.tip.x - ux * 9 + uy * 4.5, a.tip.y - uy * 9 - ux * 4.5);
-          hudCtx.closePath();
-          hudCtx.fill();
-        }
-
-        // Center View-Plane Ring
-        hudCtx.fillStyle = hoverInfo?.kind === 'gizmoFree' ? 'rgba(255,255,255,0.45)' : 'rgba(30,30,30,0.6)';
-        hudCtx.strokeStyle = '#ffffff';
-        hudCtx.lineWidth = 1.8;
-        hudCtx.beginPath();
-        hudCtx.arc(gizmo.center.x, gizmo.center.y, 7.5, 0, Math.PI * 2);
-        hudCtx.fill();
-        hudCtx.stroke();
-      }
+    // 5b. Translate gizmo (axes + plane squares) at the centre of the selected mask box
+    const gizmoBox = maskGizmoBox();
+    if (gizmoBox) {
+      const gizmo = computeGizmoGeometry(maskBoxCenter(gizmoBox), cam, width, height);
+      if (gizmo) drawMoveGizmo(gizmo, ['x', 'y', 'z']);
     }
 
     // 6. Blender Camera View Passepartout (16:9 Sensor Frame)
@@ -1748,23 +1842,36 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       }
     }
 
-    // 1b. Selected Mask Box Face Handles
-    if (state.showMasks && state.selectedMaskId && viewMode !== 'camera') {
-      const selBox = state.maskSchedule?.boxes?.find(b => b.id === state.selectedMaskId);
+    // 1b. Selected Mask Box Face Handles (resize). Where they overlap an axis arrow of the
+    // translate gizmo the visible dot wins, except right at the arrow head.
+    let faceHit = null;
+    {
+      const selBox = selectedMaskBox();
       if (selBox) {
-        let bestFace = null, bestDist = 11;
+        let bestDist = MASK_FACE_HIT_RADIUS;
         for (const face of maskFaceHandles(selBox)) {
           const fp = projectPoint(face.center, cam, width, height);
           if (!fp.inFront) continue;
           const d = Math.hypot(x - fp.x, y - fp.y);
           if (d < bestDist) {
             bestDist = d;
-            bestFace = { kind: 'maskFace', boxId: selBox.id, face };
+            faceHit = { kind: 'maskFace', boxId: selBox.id, face };
           }
         }
-        if (bestFace) return bestFace;
       }
     }
+    const gizmoBox = maskGizmoBox();
+    if (gizmoBox) {
+      const origin = maskBoxCenter(gizmoBox);
+      const gizmo = computeGizmoGeometry(origin, cam, width, height);
+      const hit = gizmo && hitMoveGizmo(gizmo, x, y, ['x', 'y', 'z'], origin, { target: 'mask', boxId: gizmoBox.id });
+      if (hit) {
+        const tip = hit.kind === 'gizmoAxis' ? gizmo.axes.find(a => a.axis === hit.axis).tip : null;
+        const atArrowHead = tip && Math.hypot(x - tip.x, y - tip.y) <= 14;
+        if (!faceHit || hit.kind !== 'gizmoAxis' || atArrowHead) return hit;
+      }
+    }
+    if (faceHit) return faceHit;
 
     const keys = state.track?.keyframes ?? [];
     const selKey = keys[state.selected];
@@ -1779,26 +1886,14 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       }
     }
     if (ringHit) return ringHit;
-    // 2. 3D Transform Gizmo
-    if (transformMode === 'move' && state.showGizmo && viewMode !== 'camera' && selKey) {
+    // 2. 3D Transform Gizmo of the selected keyframe (the mask gizmo was resolved above)
+    if (!gizmoBox && transformMode === 'move' && state.showGizmo && viewMode !== 'camera' && selKey && !selectedMaskBox()) {
       const gizmoOrigin = activeHandleTarget
         ? (selKey[`position_${activeHandleTarget.side}`] ?? selKey.pose.position)
         : selKey.pose.position;
       const gizmo = computeGizmoGeometry(gizmoOrigin, cam, width, height);
-      if (gizmo) {
-        if (Math.hypot(x - gizmo.center.x, y - gizmo.center.y) <= 10) {
-          return { kind: 'gizmoFree', origin: gizmoOrigin };
-        }
-        for (const a of gizmo.axes) {
-          if (!a.tip.inFront) continue;
-          if (distToSegment2D(x, y, gizmo.center.x, gizmo.center.y, a.tip.x, a.tip.y) <= 8) {
-            return { kind: 'gizmoAxis', axis: a.axis, origin: gizmoOrigin };
-          }
-        }
-        if (gizmo.pXZ.inFront && Math.hypot(x - (gizmo.center.x + gizmo.pXZ.x) / 2, y - (gizmo.center.y + gizmo.pXZ.y) / 2) <= 13) {
-          return { kind: 'gizmoPlane', axis: 'y', origin: gizmoOrigin };
-        }
-      }
+      const hit = gizmo && hitMoveGizmo(gizmo, x, y, ['y'], gizmoOrigin);
+      if (hit) return hit;
     }
 
     // 3. Selected Keyframe 3D Bezier Handles
@@ -1881,6 +1976,15 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
 
   function applyGrabDelta(delta) {
     if (!modal || modal.kind !== 'grab') return;
+    if (modal.maskBoxId) {
+      // Mask boxes always move by whole blocks.
+      const next = moveMaskBox(modal.startBox, delta);
+      modal.currentDelta = next.step;
+      callbacks.mutateMaskBoxLive?.(modal.maskBoxId, { min: next.min, max: next.max });
+      notifyViewStateChange();
+      render();
+      return;
+    }
     modal.currentDelta = delta;
     // Restore from modal.before then apply clean delta so axis switches never accumulate drift
     callbacks.restoreWorkingTrack?.(modal.before);
@@ -1935,12 +2039,12 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
 
   function configureGrabConstraint(axis, isPlane) {
     if (!modal || modal.kind !== 'grab') return;
-    const selKey = modal.before.keyframes[state.selected];
+    const selKey = modal.before?.keyframes?.[state.selected];
     const camBasis = selKey ? cameraBasis(selKey.pose.rotation) : { right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1] };
     const localMap = { x: camBasis.right, y: camBasis.up, z: scale3(camBasis.forward, -1) };
 
     if (!isPlane && modal.constraint && !modal.plane && modal.axis === axis) {
-      if (!modal.local) {
+      if (!modal.local && !modal.maskBoxId) {
         modal.local = true;
       } else {
         modal.constraint = false;
@@ -1968,16 +2072,13 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
   }
 
   function startGrabModal(startPt, presetConstraint = null) {
-    if (!state.track?.keyframes?.length) return;
+    const maskBox = selectedMaskBox();
+    if (!maskBox && !state.track?.keyframes?.length) return;
     cancelModal(true);
-    const before = callbacks.begin?.();
     const pt = startPt ?? { x: wrapper.clientWidth / 2, y: wrapper.clientHeight / 2, width: Math.max(1, wrapper.clientWidth), height: Math.max(1, wrapper.clientHeight) };
-    modal = {
+    const common = {
       kind: 'grab',
-      before,
       startCam: getActiveViewCamera(),
-      startOrigin: getEditedOrigin(),
-      handleTarget: activeHandleTarget ? { ...activeHandleTarget } : null,
       startPt: pt,
       lastPt: pt,
       constraint: false,
@@ -1988,6 +2089,24 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       numInput: '',
       currentDelta: [0, 0, 0],
     };
+    if (maskBox) {
+      modal = {
+        ...common,
+        before: null,
+        maskBoxId: maskBox.id,
+        maskBefore: callbacks.beginMaskEdit?.(),
+        startBox: { min: [...maskBox.min], max: [...maskBox.max] },
+        startOrigin: maskBoxCenter(maskBox),
+        handleTarget: null,
+      };
+    } else {
+      modal = {
+        ...common,
+        before: callbacks.begin?.(),
+        startOrigin: getEditedOrigin(),
+        handleTarget: activeHandleTarget ? { ...activeHandleTarget } : null,
+      };
+    }
     if (presetConstraint) configureGrabConstraint(presetConstraint.axis, presetConstraint.plane);
     notifyViewStateChange();
     render();
@@ -1998,40 +2117,41 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     cancelModal(true);
     const before = callbacks.begin?.();
     const selKey = state.track.keyframes[state.selected];
-    const [yaw, pitch, roll] = toYawPitchRoll(selKey.pose.rotation);
+    const angles = toYawPitchRoll(selKey.pose.rotation);
     const pt = startPt ?? { x: wrapper.clientWidth / 2, y: wrapper.clientHeight / 2 };
     modal = {
       kind: 'rotate',
       before,
-      startAngles: [yaw, pitch, roll],
+      startAngles: angles,
       startRotation: [...selKey.pose.rotation],
       startCam: getActiveViewCamera(),
       origin: [...selKey.pose.position],
-      local: false,
       angle: 0,
       startPt: pt,
       lastPt: pt,
       axis,
       numInput: '',
-      dYaw: 0,
-      dPitch: 0,
-      dRoll: 0,
+      // Absolute angles of the edited key right now, and the change of the controlled angle.
+      angles,
+      delta: 0,
     };
     notifyViewStateChange();
     render();
   }
 
+  /**
+   * Gimbal rotation: with a ring (X = Pitch about the yawed right axis, Y = Yaw about world Y,
+   * Z = Roll about the forward axis) only that one angle changes; with no ring the key turns
+   * about the view axis like a trackball.
+   */
   function recomputeRotateFromPointer(pt) {
     if (!modal || modal.kind !== 'rotate') return;
     const cam = modal.startCam;
     const width = pt.width ?? wrapper.clientWidth;
     const height = pt.height ?? wrapper.clientHeight;
     const center = projectPoint(modal.origin, cam, width, height);
-    let axis = modal.axis ? AXIS_VECS[modal.axis] : scale3(cam.forward, -1);
-    if (modal.axis && modal.local) {
-      const basis = cameraBasis(modal.startRotation);
-      axis = { x: basis.right, y: basis.up, z: scale3(basis.forward, -1) }[modal.axis];
-    }
+    const frame = gimbalFrame(modal.startRotation);
+    const axis = modal.axis ? frame[modal.axis].axis : scale3(cam.forward, -1);
     const ray0 = screenRay(modal.startPt.x, modal.startPt.y, cam, width, height);
     const ray1 = screenRay(pt.x, pt.y, cam, width, height);
     const p0 = intersectRayPlane(ray0, modal.origin, axis);
@@ -2048,11 +2168,24 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     }
     if (pt.shiftKey) angle *= 0.2;
     if (pt.ctrlKey) angle = Math.round(angle / 5) * 5;
-    if (modal.numInput && Number.isFinite(Number(modal.numInput))) angle = Number(modal.numInput);
-    modal.angle = angle;
-    const half = angle * Math.PI / 360;
-    const delta = [...scale3(axis, Math.sin(half)), Math.cos(half)];
-    const rotation = normalize(multiply(delta, modal.startRotation));
+    const typed = modal.numInput && Number.isFinite(Number(modal.numInput)) ? Number(modal.numInput) : null;
+    let rotation;
+    if (modal.axis) {
+      // A typed number is the change of the controlled angle itself (degrees).
+      const wanted = typed ?? ringAngleToDelta(modal.axis, angle);
+      const next = applyGimbalDelta(modal.startAngles, modal.axis, wanted);
+      rotation = next.rotation;
+      modal.angle = next.delta;
+      modal.delta = next.delta;
+    } else {
+      if (typed !== null) angle = typed;
+      const half = angle * Math.PI / 360;
+      const delta = [...scale3(axis, Math.sin(half)), Math.cos(half)];
+      rotation = normalize(multiply(delta, modal.startRotation));
+      modal.angle = angle;
+      modal.delta = angle;
+    }
+    modal.angles = toYawPitchRoll(rotation);
     callbacks.restoreWorkingTrack?.(modal.before);
     if (callbacks.rotateSelectedQuaternion) callbacks.rotateSelectedQuaternion(rotation);
     else callbacks.rotateSelected3D?.(...toYawPitchRoll(rotation));
@@ -2135,6 +2268,9 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     modal = null;
     cancelAnimationFrame(flyRaf);
     if (ownerDocument.pointerLockElement === canvas) ownerDocument.exitPointerLock?.();
+    if (cur.maskBefore) {
+      callbacks.finishMaskEdit?.(cur.maskBefore, false, '已移動遮罩盒');
+    }
     if (cur.before) {
       const label = cur.kind === 'grab' ? '已移動攝影機關鍵影格 (3D)' : cur.kind === 'rotate' ? '已旋轉攝影機關鍵影格 (3D)' : '已透過飛行導覽更新攝影機位置';
       callbacks.finish?.(cur.before, false, label);
@@ -2151,6 +2287,9 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     if (ownerDocument.pointerLockElement === canvas) ownerDocument.exitPointerLock?.();
     if (cur.kind === 'fly' && cur.startOrbit) {
       Object.assign(orbit, cur.startOrbit);
+    }
+    if (cur.maskBefore) {
+      callbacks.finishMaskEdit?.(cur.maskBefore, true);
     }
     if (cur.before) {
       callbacks.finish?.(cur.before, true);
@@ -2322,6 +2461,11 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
   listen(events, 'pointermove', event => {
     if (root && pointerId !== event.pointerId && !wrapper.contains(event.target)
         && !(modal && root.contains(ownerDocument.activeElement))) return;
+    // A drag whose mouse-up never reached the page (another window took the foreground and got the
+    // release, e.g. the Minecraft preview client starting up) would otherwise stay "held" and keep
+    // orbiting / moving things with every later mouse move. No button down = the drag is over.
+    if (pointerDrag && event.buttons === 0 && event.pointerType !== 'touch') endPointerDrag();
+
     const pt = localPoint(event);
     pt.shiftKey = event.shiftKey;
     pt.ctrlKey = event.ctrlKey;
@@ -2472,6 +2616,12 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
 
   listen(events, 'pointerup', event => {
     if (root && pointerId !== event.pointerId) return;
+    endPointerDrag();
+  });
+
+  /** Ends the running pointer drag as a normal release (shared by pointerup and the recovery paths). */
+  function endPointerDrag() {
+    if (pointerId !== undefined && canvas.hasPointerCapture?.(pointerId)) canvas.releasePointerCapture(pointerId);
     pointerId = undefined;
     if (!pointerDrag) return;
     if (pointerDrag.kind === 'maskDraw') {
@@ -2513,7 +2663,12 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       callbacks.finish?.(pointerDrag.before, false, '已透過鎖定視角更新攝影機姿態');
     }
     pointerDrag = null;
-  });
+    // Not interacting any more: Rendered shading can now ask for the settled (high-res) frame.
+    notifyViewStateChange();
+  }
+
+  // Losing the window mid-drag means the button may be released elsewhere: finish the drag now.
+  listen(ownerDocument.defaultView ?? window, 'blur', () => { if (pointerDrag) endPointerDrag(); });
 
   listen(canvas, 'wheel', event => {
     event.preventDefault();
@@ -2560,9 +2715,7 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       }
       if (modal.kind === 'rotate' && ['x', 'y', 'z'].includes(lower)) {
         event.preventDefault();
-        if (modal.axis !== lower) { modal.axis = lower; modal.local = false; }
-        else if (!modal.local) modal.local = true;
-        else { modal.axis = null; modal.local = false; }
+        modal.axis = modal.axis === lower ? null : lower;
         recomputeRotateFromPointer(modal.lastPt);
         return;
       }
@@ -2615,7 +2768,7 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     else if (lower === 'i') { event.preventDefault(); callbacks.insertKeyframeFromViewport?.(getActiveViewCamera(), viewMode === 'camera'); }
     else if (event.shiftKey && lower === 'd') {
       event.preventDefault();
-      callbacks.duplicateSelected?.();
+      if (!selectedMaskBox()) callbacks.duplicateSelected?.();
       startGrabModal(null, null);
     }
     else if (lower === 'x') { event.preventDefault(); callbacks.deleteSelected?.(); }
@@ -2683,7 +2836,7 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
   const observer = new ResizeObserver(() => render());
   observer.observe(wrapper);
 
-  return {
+  const api = {
     handleKeyDown,
     handleKeyUp,
     clearInteraction,
@@ -2692,6 +2845,7 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       disposed = true;
       listeners.abort();
       observer.disconnect?.();
+      delete canvas.mcrViewport;
       if (pointerId !== undefined && canvas.hasPointerCapture?.(pointerId)) {
         canvas.releasePointerCapture(pointerId);
       }
@@ -2742,5 +2896,9 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     startGrabModal: () => startGrabModal(null, null),
     startRotateModal: () => startRotateModal(null),
     getViewState,
+    getHandleScreenPoints,
   };
+  // Automation hook (e2e / live tests): the canvas carries its own viewport API.
+  canvas.mcrViewport = api;
+  return api;
 }

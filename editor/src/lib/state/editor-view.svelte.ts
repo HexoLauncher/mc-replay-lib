@@ -94,8 +94,6 @@ export class EditorView {
   exportFormat = $state<'free_camera' | 'replaymod_timelines' | 'replaymod_markers' | 'flashback_editor'>('free_camera');
   panel = $state({
     tab: 'viewKeyPane',
-    videoLabel: '尚未載入參考影片',
-    videoStale: false,
   });
   archive = $state({
     trim: false,
@@ -122,15 +120,12 @@ export class EditorView {
     viewportRenderedBg?: HTMLImageElement;
     timelineCanvas?: HTMLCanvasElement;
     curveCanvas?: HTMLCanvasElement;
-    referenceVideo?: HTMLVideoElement;
     replayFile?: HTMLInputElement;
     trackFile?: HTMLInputElement;
-    videoFile?: HTMLInputElement;
     downloadLink?: HTMLAnchorElement;
   } = {};
 
-  #runtime: EditorRuntime | null = null;
-  #videoObjectUrl: string | null = null;
+  #runtime = $state.raw<EditorRuntime | null>(null);
   #onDirtyChange?: (dirty: boolean) => void;
   #lastNotifiedDirty = false;
   #undoKinds = $state.raw<('track' | 'mask')[]>([]);
@@ -313,7 +308,6 @@ export class EditorView {
 
   commitTrack(before: CameraTrack | null | undefined, label = '路徑已修改 · 尚未儲存') {
     if (!this.cameraDocument.commit(before)) return false;
-    this.panel.videoStale = true;
     this.#status(label);
     return true;
   }
@@ -327,48 +321,15 @@ export class EditorView {
     return this.snap ? Math.round(deltaMs / 50) * 50 : Math.round(deltaMs);
   }
 
-  // ---------- Properties & Video ----------
+  // ---------- Properties ----------
 
   selectPropertyTab(name: string) {
     this.panel.tab = name;
   }
 
-  syncVideo() {
-    const video = this.refs.referenceVideo;
-    if (video && video.readyState && Math.abs(video.currentTime * 1000 - this.playback.playhead) > 60) {
-      video.currentTime = this.playback.playhead / 1000;
-    }
-  }
-
-  attachVideoFile(event: Event) {
-    const input = event.target as HTMLInputElement | null;
-    const file = input?.files?.[0];
-    if (input) input.value = '';
-    if (!file) return;
-    if (this.#videoObjectUrl) URL.revokeObjectURL(this.#videoObjectUrl);
-    this.#videoObjectUrl = URL.createObjectURL(file);
-    if (this.refs.referenceVideo) this.refs.referenceVideo.src = this.#videoObjectUrl;
-    this.panel.videoLabel = file.name;
-    this.panel.videoStale = false;
-    this.selectPropertyTab('viewVideoPane');
-    this.syncVideo();
-  }
-
-  disposeVideo() {
-    const video = this.refs.referenceVideo;
-    video?.pause();
-    if (this.#videoObjectUrl) {
-      video?.removeAttribute('src');
-      video?.load();
-      URL.revokeObjectURL(this.#videoObjectUrl);
-      this.#videoObjectUrl = null;
-    }
-  }
-
   // ---------- Playback & Navigation ----------
 
   #syncStoppedPlayback() {
-    this.refs.referenceVideo?.pause();
     this.#runtime?.scheduleEntityFetch();
   }
 
@@ -379,15 +340,8 @@ export class EditorView {
 
   togglePlayback() {
     this.playback.toggle(() => {
-      this.syncVideo();
       this.#runtime?.scheduleEntityFetch();
     }, () => this.#syncStoppedPlayback());
-    if (!this.playback.playing) return;
-    const video = this.refs.referenceVideo;
-    if (video) {
-      video.currentTime = this.playback.playhead / 1000;
-      video.play().catch(() => {});
-    }
   }
 
   toggleAutoKey() {
@@ -404,7 +358,6 @@ export class EditorView {
     this.cameraDocument.selectedSet = new Set([this.cameraDocument.selected]);
     this.playback.playhead = this.cameraDocument.track.keyframes[this.cameraDocument.selected].output_ms;
     this.stopPlayback();
-    this.syncVideo();
     this.#runtime?.scheduleEntityFetch();
   }
 
@@ -418,21 +371,18 @@ export class EditorView {
   nudgePlayhead(deltaMs: number) {
     this.playback.seek(this.playback.playhead + deltaMs);
     this.stopPlayback();
-    this.syncVideo();
     this.#runtime?.scheduleEntityFetch();
   }
 
   jumpToStart() {
     this.playback.playhead = 0;
     this.stopPlayback();
-    this.syncVideo();
     this.#runtime?.scheduleEntityFetch();
   }
 
   jumpToEnd() {
     this.playback.playhead = this.cameraDocument.duration;
     this.stopPlayback();
-    this.syncVideo();
     this.#runtime?.scheduleEntityFetch();
   }
 
@@ -458,7 +408,6 @@ export class EditorView {
     if (!key) return;
     this.playback.playhead = key.output_ms;
     this.stopPlayback();
-    this.syncVideo();
   }
 
   seekOutputForReplayTime(targetReplayMs: number) {
@@ -473,7 +422,6 @@ export class EditorView {
     }
     this.playback.playhead = bestT;
     this.stopPlayback();
-    this.syncVideo();
     this.#runtime?.scheduleEntityFetch();
   }
 
@@ -492,13 +440,11 @@ export class EditorView {
       this.#undoKinds = this.#undoKinds.slice(0, -1);
       if (this.cameraDocument.undo()) {
         this.#redoKinds = [...this.#redoKinds, 'track'];
-        this.panel.videoStale = true;
         this.#status('已復原');
         return;
       }
     }
     if (this.cameraDocument.undo()) {
-      this.panel.videoStale = true;
       this.#status('已復原');
     } else if (this.maskDocument.undo()) {
       this.#status('已復原遮罩變更');
@@ -518,13 +464,11 @@ export class EditorView {
       this.#redoKinds = this.#redoKinds.slice(0, -1);
       if (this.cameraDocument.redo()) {
         this.#undoKinds = [...this.#undoKinds, 'track'];
-        this.panel.videoStale = true;
         this.#status('已重做');
         return;
       }
     }
     if (this.cameraDocument.redo()) {
-      this.panel.videoStale = true;
       this.#status('已重做');
     } else if (this.maskDocument.redo()) {
       this.#status('已重做遮罩變更');
@@ -624,7 +568,6 @@ export class EditorView {
 
   insertKeyAtPlayhead() {
     if (this.cameraDocument.insertAt(this.snapTime(this.playback.playhead))) {
-      this.panel.videoStale = true;
       this.#status('已於播放頭插入關鍵影格');
     }
   }
@@ -634,7 +577,6 @@ export class EditorView {
     const key = this.cameraDocument.track.keyframes[this.cameraDocument.selected];
     if (key) this.playback.playhead = key.output_ms;
     if (committed) {
-      this.panel.videoStale = true;
       this.#status('已複製關鍵影格');
     }
   }
@@ -642,14 +584,12 @@ export class EditorView {
   deleteSelectedKeys() {
     if (this.cameraDocument.track.keyframes.length <= 1) return;
     if (this.cameraDocument.deleteSelected()) {
-      this.panel.videoStale = true;
       this.#status('已刪除選取關鍵影格');
     }
   }
 
   applyTangentMode(mode: string) {
     if (this.cameraDocument.setTangentModeForSelection(mode)) {
-      this.panel.videoStale = true;
       this.#status(`已切換關鍵影格手把類型為 ${mode.toUpperCase()}`);
     }
   }
@@ -659,7 +599,6 @@ export class EditorView {
       ? '已將全軌關鍵影格設為 Auto Clamped 平滑切線'
       : '已將全軌關鍵影格設為直線 Vector 插值';
     if (this.cameraDocument.setAllTangentMode(mode)) {
-      this.panel.videoStale = true;
       this.#status(label);
     }
   }
@@ -669,7 +608,6 @@ export class EditorView {
     if (!Number.isFinite(n)) return;
     try {
       if (this.cameraDocument.editField(field, n)) {
-        this.panel.videoStale = true;
         this.#status('路徑已修改 · 尚未儲存');
       }
     } catch (error) {
@@ -938,9 +876,87 @@ export class EditorView {
     return Boolean(this.#runtime?.backend.pickSavePath);
   }
 
+  get canPickDirectory() {
+    return Boolean(this.#runtime?.backend.pickDirectory);
+  }
+
+  get canRevealPath() {
+    return Boolean(this.#runtime?.backend.revealPath);
+  }
+
+  get canInstallShaderSupport() {
+    return Boolean(this.#runtime?.backend.installShaderSupport);
+  }
+
+  get canImportShaderPacks() {
+    return Boolean(this.#runtime?.backend.importShaderPacks);
+  }
+
   async pickExportPath() {
     if (!this.#runtime) return;
     await this.exportState.pickPath(this.#runtime.backend);
+  }
+
+  async pickExportDirectory() {
+    if (!this.#runtime) return;
+    await this.exportState.pickDirectory(this.#runtime.backend);
+  }
+
+  async revealPath(path: string) {
+    const trimmed = path.trim();
+    if (!trimmed || !this.#runtime?.backend.revealPath) return;
+    try {
+      await this.#runtime.backend.revealPath(trimmed);
+    } catch (error) {
+      if (this.#runtime?.signal.aborted) return;
+      this.#status(`開啟資料夾失敗：${(error as Error).message}`);
+    }
+  }
+
+  async installShaderSupport() {
+    const runtime = this.#runtime;
+    if (!runtime?.backend.installShaderSupport || this.viewport.shaderActionBusy) return;
+    this.viewport.shaderActionBusy = 'install';
+    const endOperation = this.beginOperation('正在安裝 Iris 光影支援…');
+    try {
+      await runtime.backend.installShaderSupport();
+      if (runtime.signal.aborted) return;
+      this.#status('已安裝 Iris 光影支援，正在重新檢查預覽客戶端…');
+      this.preview.pollNow();
+      this.requestPreviewRefresh();
+    } catch (error) {
+      if (runtime.signal.aborted) return;
+      this.#status(`安裝 Iris 失敗：${(error as Error).message}`);
+    } finally {
+      endOperation();
+      this.viewport.shaderActionBusy = null;
+    }
+  }
+
+  async importShaderPacks() {
+    const runtime = this.#runtime;
+    if (!runtime?.backend.importShaderPacks || this.viewport.shaderActionBusy) return;
+    this.viewport.shaderActionBusy = 'import';
+    const endOperation = this.beginOperation('正在匯入光影包…');
+    try {
+      const imported = await runtime.backend.importShaderPacks();
+      if (runtime.signal.aborted) return;
+      const list = Array.isArray(imported) ? imported.filter(Boolean) : [];
+      const count = Array.isArray(imported) ? list.length : Number(imported) || 0;
+      if (count > 0) {
+        this.#status(list.length > 0 ? `已匯入 ${count} 個光影包：${list.join('、')}` : `已匯入 ${count} 個光影包`);
+        this.preview.pollNow();
+        this.requestPreviewRefresh();
+      } else {
+        this.#status('未匯入新的光影包');
+      }
+    } catch (error) {
+      if (runtime.signal.aborted) return;
+      this.#status(`匯入光影包失敗：${(error as Error).message}`);
+    } finally {
+      endOperation();
+      this.viewport.shaderActionBusy = null;
+    }
   }
 
   frameViewportPath() {

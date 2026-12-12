@@ -114,3 +114,24 @@ test('mask, reopen, and export endpoints preserve status codes on errors', async
   await expect(backend.getMask?.()).rejects.toMatchObject({ status: 404 });
   await expect(backend.setMask?.({ mode: 'off', boxes: [] })).rejects.toMatchObject({ status: 409 });
 });
+
+test('revealPath posts JSON path to /api/reveal and surfaces errors', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ok: false, error: '找不到路徑' }, { status: 404 }));
+  vi.stubGlobal('fetch', fetch);
+  const backend = createHttpBackend('http://127.0.0.1:7878');
+
+  await backend.revealPath?.('C:\\Videos\\clip_mask.mp4');
+  expect(fetch).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:7878/api/reveal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: 'C:\\Videos\\clip_mask.mp4' }),
+    signal: undefined,
+  });
+
+  await expect(backend.revealPath?.('C:\\Videos\\missing.mp4')).rejects.toMatchObject({
+    message: '找不到路徑',
+    status: 404,
+  });
+});

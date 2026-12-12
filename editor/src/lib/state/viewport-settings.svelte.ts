@@ -32,6 +32,17 @@ export class ViewportSettings {
   showMasks = $state(true);
   terrainInfo = $state('尚未載入地形');
   shaderInfo = $state('');
+  /** Whether the preview client is currently reachable. */
+  shaderClientOnline = $state(false);
+  /** Whether the connected preview client reports Iris installed. */
+  irisAvailable = $state(false);
+  /** Active shader pack name reported by the client (without trailing .zip). */
+  shaderPack = $state('');
+  /** Shader packs detected in the client's shaderpacks/ directory. */
+  shaderPacks = $state.raw<string[]>([]);
+  shaderEnabled = $state(false);
+  shaderInUse = $state(false);
+  shaderActionBusy = $state<'install' | 'import' | null>(null);
   /** Why the 光影 checkbox is disabled when the preview client is not connected ('' otherwise). */
   shadersDisabledReason = $state('尚未連線到 Minecraft，連線後才能使用光影');
 
@@ -107,20 +118,39 @@ export class ViewportSettings {
   }
 
   applyShaderStatus(online: boolean, shaders?: NonNullable<PreviewStatus['client']>['shaders']) {
+    this.shaderClientOnline = online;
     if (!online) {
+      this.irisAvailable = false;
+      this.shaderPack = '';
+      this.shaderPacks = [];
+      this.shaderEnabled = false;
+      this.shaderInUse = false;
       this.shadersDisabled = true;
       this.shadersDisabledReason = '尚未連線到 Minecraft，連線後才能使用光影';
       this.shaderInfo = '';
       return;
     }
-    this.shadersDisabledReason = '';
     if (!shaders?.available) {
+      this.irisAvailable = false;
+      this.shaderPack = '';
+      this.shaderPacks = [];
+      this.shaderEnabled = false;
+      this.shaderInUse = false;
       this.shadersDisabled = true;
-      this.shaderInfo = '預覽客戶端沒有安裝 Iris，無法使用光影';
+      this.shadersDisabledReason = '預覽客戶端尚未安裝 Iris';
+      this.shaderInfo = '尚未安裝 Iris，可在 HexoLauncher 安裝光影支援';
       return;
     }
+    this.irisAvailable = true;
+    this.shadersDisabledReason = '';
     this.shadersDisabled = false;
+    this.shaderEnabled = Boolean(shaders.enabled);
+    this.shaderInUse = Boolean(shaders.in_use);
+    this.shaderPacks = Array.isArray(shaders.packs)
+      ? shaders.packs.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : [];
     const pack = (shaders.pack ?? '').replace(/\.zip$/i, '');
+    this.shaderPack = pack;
     if (!pack) this.shaderInfo = 'shaderpacks 資料夾裡沒有光影包';
     else if (shaders.enabled && !shaders.in_use) this.shaderInfo = `光影包 ${pack} 載入失敗，請查看客戶端記錄`;
     else this.shaderInfo = `光影包：${pack}${shaders.in_use ? '（使用中）' : ''}`;

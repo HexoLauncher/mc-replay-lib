@@ -1,6 +1,7 @@
 <script lang="ts">
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
+  import FolderOpen from '@lucide/svelte/icons/folder-open';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { getEditor } from '../state/editor-view.svelte.js';
   import { Badge } from './ui/badge/index.js';
@@ -54,40 +55,58 @@
     {/if}
   </button>
   {#if exp.showStatusChip}
-    <Tip text="點擊重新開啟影片輸出視窗" side="top">
-      {#snippet children(props)}
-        <button
-          {...props}
-          type="button"
-          data-control="exportStatusBadge"
-          class={`mcr:inline-flex mcr:h-4 mcr:cursor-pointer mcr:items-center mcr:gap-1 mcr:rounded-full mcr:border mcr:px-2 mcr:font-mono mcr:text-[10px] mcr:font-medium mcr:transition-colors ${
-            exp.isRunning
-              ? 'mcr:border-primary/60 mcr:bg-primary-soft mcr:text-primary'
-              : exp.job.state === 'done'
-                ? 'mcr:border-success/60 mcr:bg-success/15 mcr:text-success'
-                : exp.job.state === 'failed'
-                  ? 'mcr:border-destructive/60 mcr:bg-destructive/15 mcr:text-destructive'
-                  : 'mcr:border-border mcr:bg-muted mcr:text-muted-foreground'
-          }`}
-          onclick={() => { editor.exportState.dialogOpen = true; }}
-        >
-          {#if exp.isRunning}
-            {#if !exp.dialogOpen}
-              <LoaderCircle class="mcr:h-2.5 mcr:w-2.5 mcr:animate-spin" />
+    <div class="mcr:inline-flex mcr:items-center mcr:gap-1">
+      <Tip text="點擊重新開啟影片輸出視窗" side="top">
+        {#snippet children(props)}
+          <button
+            {...props}
+            type="button"
+            data-control="exportStatusBadge"
+            class={`mcr:inline-flex mcr:h-4 mcr:cursor-pointer mcr:items-center mcr:gap-1 mcr:rounded-full mcr:border mcr:px-2 mcr:font-mono mcr:text-[10px] mcr:font-medium mcr:transition-colors ${
+              exp.isRunning
+                ? 'mcr:border-primary/60 mcr:bg-primary-soft mcr:text-primary'
+                : exp.job.state === 'done'
+                  ? 'mcr:border-success/60 mcr:bg-success/15 mcr:text-success'
+                  : exp.job.state === 'failed'
+                    ? 'mcr:border-destructive/60 mcr:bg-destructive/15 mcr:text-destructive'
+                    : 'mcr:border-border mcr:bg-muted mcr:text-muted-foreground'
+            }`}
+            onclick={() => { editor.exportState.dialogOpen = true; }}
+          >
+            {#if exp.isRunning}
+              {#if !exp.dialogOpen}
+                <LoaderCircle class="mcr:h-2.5 mcr:w-2.5 mcr:animate-spin" />
+              {/if}
+              <span>輸出中{exp.stepTotal > 1 ? ` ${Math.max(1, exp.stepIndex)}/${exp.stepTotal}` : ''} {exp.job.frame}/{exp.job.frames || '…'} ({exportPct}%)</span>
+            {:else if exp.job.state === 'done'}
+              <CheckCircle2 class="mcr:h-2.5 mcr:w-2.5" />
+              <span>輸出完成</span>
+            {:else if exp.job.state === 'failed'}
+              <AlertTriangle class="mcr:h-2.5 mcr:w-2.5" />
+              <span>輸出失敗</span>
+            {:else}
+              <span>已取消輸出</span>
             {/if}
-            <span>輸出中 {exp.job.frame}/{exp.job.frames || '…'} ({exportPct}%)</span>
-          {:else if exp.job.state === 'done'}
-            <CheckCircle2 class="mcr:h-2.5 mcr:w-2.5" />
-            <span>輸出完成</span>
-          {:else if exp.job.state === 'failed'}
-            <AlertTriangle class="mcr:h-2.5 mcr:w-2.5" />
-            <span>輸出失敗</span>
-          {:else}
-            <span>已取消輸出</span>
-          {/if}
-        </button>
-      {/snippet}
-    </Tip>
+          </button>
+        {/snippet}
+      </Tip>
+      {#if exp.job.state === 'done' && editor.canRevealPath && exp.primaryOutput}
+        <Tip text="在檔案總管開啟輸出檔案" side="top">
+          {#snippet children(props)}
+            <button
+              {...props}
+              type="button"
+              data-control="exportStatusRevealBtn"
+              class="mcr:inline-flex mcr:h-4 mcr:cursor-pointer mcr:items-center mcr:gap-1 mcr:rounded-full mcr:border mcr:border-border mcr:bg-muted mcr:px-2 mcr:text-[10px] mcr:font-medium mcr:text-foreground mcr:transition-colors hover:mcr:bg-accent"
+              onclick={() => { if (exp.primaryOutput) void editor.revealPath(exp.primaryOutput); }}
+            >
+              <FolderOpen class="mcr:h-2.5 mcr:w-2.5 mcr:text-muted-foreground" />
+              <span>開啟資料夾</span>
+            </button>
+          {/snippet}
+        </Tip>
+      {/if}
+    </div>
   {/if}
   {#if editor.replayData.backendOffline}
     <Tip text="找不到本機解析服務（mc-replay-editor），無法開啟錄影或輸出；請先啟動它" side="top">

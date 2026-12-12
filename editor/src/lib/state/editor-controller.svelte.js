@@ -77,10 +77,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     cameraDocument.setTrack(next);
     playback.seek(cameraDocument.track.keyframes[0].output_ms);
     playback.stop();
-    view.refs.referenceVideo?.pause();
-    view.panel.videoStale = source !== 'demo';
     view.requestViewportReset();
-    view.syncVideo();
     scheduleEntityFetch();
     status(source === 'demo' ? '已載入示範 3D 攝影機路徑' : `已載入路徑（${source}）`);
   }
@@ -221,7 +218,6 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       scrubPlayhead(ms) {
         playback.seek(view.snapTime(ms));
         view.stopPlayback();
-        view.syncVideo();
         scheduleEntityFetch();
       },
       seekReplayTime: repMs => view.seekOutputForReplayTime(repMs),
@@ -230,7 +226,6 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
         cameraDocument.selectKey(idx, additive, preserveMulti);
         if (jumpPlayhead) playback.playhead = cameraDocument.track.keyframes[cameraDocument.selected].output_ms;
         view.stopPlayback();
-        view.syncVideo();
       }),
       selectMaskBox: (id, openTab = false) => flushSync(() => {
         view.selectMaskBox(id, openTab);
@@ -271,6 +266,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
   });
 
   viewportState.attachStorage(editorStorage(root, storageKey, 'mcReplay.viewSettings'));
+  exportState.attachStorage(editorStorage(root, storageKey, 'mcReplay.exportSettings'));
   setPreviewViewSettings(viewportState.frameSettings);
 
   const terrain = createTerrainController({ view, backend, viewport, signal, status });
@@ -298,6 +294,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       const maskSchedule = maskDocument.schedule;
       maskDocument.revision;
       const selectedMaskId = maskDocument.selectedId;
+      const selectionKind = view.selectionKind;
       const selected = cameraDocument.selected;
       const selectedSet = cameraDocument.selectedSet;
       const playhead = playback.playhead;
@@ -320,7 +317,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
         viewport.update({
           track, selected, selectedSet, playhead,
           replayMs: sample?.replay_ms ?? 0,
-          maskSchedule, selectedMaskId, showMasks,
+          maskSchedule, selectedMaskId, selectionKind, showMasks,
           terrain: summary?.terrain ?? null,
           entities: replayData.interpolateEntitiesAt(sample?.replay_ms ?? 0),
           trajectories: summary?.trajectories ?? [],
@@ -499,7 +496,6 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     resetPreview();
     viewport.dispose();
     editors2d.dispose();
-    view.disposeVideo();
     recordings.dispose();
     view.pathDialogOpen = false;
     view.archiveDialogOpen = false;

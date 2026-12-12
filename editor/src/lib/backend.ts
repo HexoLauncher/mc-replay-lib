@@ -39,6 +39,14 @@ export interface EditorBackend {
   cancelExport?(signal?: AbortSignal): Promise<Ok<{ state?: ExportStateName }>>;
   /** Optional host-provided native save file picker (e.g. Tauri dialog). */
   pickSavePath?(suggestedPath: string): Promise<string | null>;
+  /** Optional host-provided native directory picker (e.g. Tauri dialog). */
+  pickDirectory?(suggested: string): Promise<string | null>;
+  /** Reveal an existing file or folder in the OS file manager. */
+  revealPath?(path: string): Promise<void>;
+  /** Optional host hook: install Iris shader support into the active recording's preview client and restart it. */
+  installShaderSupport?(): Promise<void>;
+  /** Optional host hook: import shader packs into the active recording's preview client and return imported names (or a count). */
+  importShaderPacks?(): Promise<string[] | number>;
   demoTrack?(signal?: AbortSignal): Promise<CameraTrack>;
 }
 
@@ -127,6 +135,9 @@ export function createHttpBackend(baseUrl: string): EditorBackend {
     startExport: (payload, signal) => json('/api/preview/export', postJson(payload, signal)),
     exportStatus: signal => json('/api/preview/export', { signal }),
     cancelExport: signal => json('/api/preview/export/cancel', postJson({}, signal)),
+    revealPath: async path => {
+      await json('/api/reveal', postJson({ path }));
+    },
     async demoTrack(signal) {
       const response = await fetch(origin + '/demo/camera_free_12s.json', { signal });
       if (response.ok) return response.json();
