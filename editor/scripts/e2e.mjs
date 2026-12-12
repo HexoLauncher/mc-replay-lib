@@ -307,7 +307,13 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
       width: body.width,
       height: body.height,
       interactive: Boolean(body.interactive),
+      depth: Boolean(body.depth),
     });
+    if (mockState.framePng) {
+      await route.fulfill({ status: 200, headers: cors, contentType: 'image/png', body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+      return;
+    }
     await route.fulfill({
       status: 400,
       headers: cors,
@@ -874,6 +880,60 @@ try {
   await control('viewDistance').waitFor({ state: 'visible', timeout: 2000 });
   await page.keyboard.press('Escape');
   await control('viewDistance').waitFor({ state: 'hidden', timeout: 2000 });
+
+  // 16b. Rendered shading: viewport backdrop and camera panel share the one preview client
+  {
+    mockState.framePng = true;
+    const liveSrc = () => page.evaluate(() => document.querySelector('[data-control="livePreview"]')?.getAttribute('src') ?? '');
+    const sinceDepth = (from, depth) => mockState.frameRequests.slice(from).filter(r => r.depth === depth);
+    const mark = () => mockState.frameRequests.length;
+    let from = mark();
+    await page.locator('[data-shade="rendered"]').click();
+    await waitUntil(() => sinceDepth(from, true).length > 0, 'Rendered shading must request a viewport frame');
+
+    // Scrub: camera frames for the new time, viewport refreshed once idle.
+    from = mark();
+    await control('tlEnd').click();
+    await waitUntil(() => sinceDepth(from, false).length > 0 && sinceDepth(from, true).length > 0,
+      'Scrub in Rendered shading must update camera panel and viewport');
+    await waitUntil(async () => (await liveSrc()).startsWith('blob:'), 'Camera panel must show a frame in Rendered shading');
+    const lastCam = sinceDepth(from, false).at(-1), lastVp = sinceDepth(from, true).at(-1);
+    assert.equal(lastCam.replay_ms, lastVp.replay_ms, 'Both targets converge on the same replay time when idle');
+    await page.waitForTimeout(300);
+    const settled = mark();
+    await page.waitForTimeout(400);
+    assert.equal(mark(), settled, 'Idle Rendered preview must not keep requesting frames');
+
+    // Play: camera panel gets interactive frames.
+    await control('tlStart').click();
+    await page.waitForTimeout(200);
+    from = mark();
+    await page.locator('.mcr-editor').focus();
+    await page.keyboard.press('Space');
+    await waitUntil(() => sinceDepth(from, false).some(r => r.interactive), 'Playback in Rendered shading must feed the camera panel');
+    await page.keyboard.press('Space');
+    await waitUntil(() => {
+      const cam = sinceDepth(from, false).at(-1), vp = sinceDepth(from, true).at(-1);
+      return cam && vp && !cam.interactive && cam.replay_ms === vp.replay_ms;
+    }, 'After playback stops both targets settle on the same hi-res time');
+
+    // Orbit: viewport frames only, camera panel left alone.
+    const box = await control('viewport3d').boundingBox();
+    await page.waitForTimeout(300);
+    from = mark();
+    await page.keyboard.down('Alt');
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.55, { steps: 6 });
+    await waitUntil(() => sinceDepth(from, true).length > 0, 'Orbit in Rendered shading must request viewport frames');
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    await page.waitForTimeout(600);
+    assert.equal(sinceDepth(from, false).length, 0, 'Orbiting must not re-render the unchanged camera preview');
+
+    await page.locator('[data-shade="solid"]').click();
+    mockState.framePng = false;
+  }
 
   // 17. Open an 88768 ms recording and verify default trimEnd (88.768) passes both plain and trimmed save
   if (useMockBackend) {

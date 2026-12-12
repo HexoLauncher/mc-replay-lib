@@ -187,17 +187,27 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       viewportState.applyViewState(vs);
       if (vs.shadingMode !== 'rendered' || !replayData.backendOnline || !replayData.summary || exportState.isRunning) return;
       const sample = sampleTrack(cameraDocument.track, playback.playhead);
-      const cam = vs.activeCamera;
-      requestPreview(sample, replayData.summary, replayData.backendOnline, {
-        interactive: vs.interacting || playback.playing,
-        target: 'viewport',
+      requestPreview(sample, replayData.summary, replayData.backendOnline,
+        renderedPreviewOptions(vs, { interactive: vs.interacting || playback.playing, priority: vs.interacting ? 'viewport' : 'camera' }));
+    },
+  }, view.refs.viewportRenderedBg, { root });
+
+  /** Options for a Rendered-shading preview: viewport backdrop job plus the camera panel job. */
+  function renderedPreviewOptions(vs, { interactive, priority }) {
+    const cam = vs.activeCamera;
+    return {
+      interactive,
+      priority,
+      camera: { aspect: 16 / 9 },
+      viewport: {
         aspect: vs.viewportSize[0] / Math.max(1, vs.viewportSize[1]),
         overrideCameraPose: { position: cam.position, forward: cam.forward, roll_deg: toYawPitchRoll(cam.rotation)[2], fov_deg: cam.fovDeg },
         proxyDepth: vs.spanBlocks / 2,
+        shared: vs.viewMode === 'camera' && !vs.ortho,
         onFrameBlob: frame => viewport.setRenderedBackdrop(frame),
-      });
-    },
-  }, view.refs.viewportRenderedBg, { root });
+      },
+    };
+  }
 
   const editors2d = createTimelineAndCurveEditors({
     timelineCanvas: view.refs.timelineCanvas,
@@ -429,19 +439,14 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
         const sample = sampleTrack(track, playhead);
         const vs = viewport.getViewState();
         const useViewport = rendered || vs.shadingMode === 'rendered';
-        requestPreview(sample, summary, online, {
-          interactive: playing || vs.interacting,
-          target: useViewport ? 'viewport' : 'camera',
-          aspect: useViewport ? (vs.viewportSize[0] / Math.max(1, vs.viewportSize[1])) : (16 / 9),
-          overrideCameraPose: useViewport ? {
-            position: vs.activeCamera.position,
-            forward: vs.activeCamera.forward,
-            roll_deg: toYawPitchRoll(vs.activeCamera.rotation)[2],
-            fov_deg: vs.activeCamera.fovDeg,
-          } : null,
-          proxyDepth: vs.spanBlocks / 2,
-          onFrameBlob: useViewport ? frame => viewport.setRenderedBackdrop(frame) : null,
-        });
+        const interactive = playing || vs.interacting;
+        if (useViewport) {
+          // Rendered shading: the viewport backdrop and the camera panel share the one client.
+          requestPreview(sample, summary, online,
+            renderedPreviewOptions(vs, { interactive, priority: vs.interacting ? 'viewport' : 'camera' }));
+        } else {
+          requestPreview(sample, summary, online, { interactive, target: 'camera', aspect: 16 / 9, proxyDepth: vs.spanBlocks / 2 });
+        }
       });
     });
   });

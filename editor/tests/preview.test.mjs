@@ -117,3 +117,91 @@ test('503 starting frame response reports calm starting status instead of error'
     globalThis.fetch = originalFetch;
   }
 });
+
+test('rendered shading shares the single client between viewport backdrop and camera panel', async () => {
+  const { createPreview, canShareCameraFrame, frameRequestBody } = await import('../src/lib/state/preview-controller.js');
+  const { createHttpBackend } = await import('../src/lib/backend.js');
+  const originalFetch = globalThis.fetch;
+  const originalDecode = globalThis.createImageBitmap;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push(JSON.parse(options.body));
+    return new Response(new Blob(['frame']), { headers: { 'X-Render-Elapsed-Ms': '1' } });
+  };
+  globalThis.createImageBitmap = async () => ({ close() {}, width: 100, height: 100 });
+  globalThis.URL.createObjectURL ??= () => 'blob:test';
+  globalThis.URL.revokeObjectURL ??= () => {};
+  const images = [], backdrops = [];
+  const { requestPreview, resetPreview } = createPreview(createHttpBackend(''), { onImage: url => images.push(url) });
+  const wait = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms));
+  const sample = { replay_ms: 1000, pose: { position: [0, 80, 0], rotation: fromYawPitchRoll(0, 0, 0), fov_deg: 70 } };
+  const opts = (extra = {}, vp = {}) => ({
+    camera: { aspect: 16 / 9 },
+    viewport: { aspect: 2, overrideCameraPose: { position: [50, 90, 50], forward: [0, 0, -1], roll_deg: 0, fov_deg: 60 },
+      onFrameBlob: f => backdrops.push(f), ...vp },
+    ...extra,
+  });
+  try {
+    resetPreview();
+    // Idle: both targets render once each.
+    requestPreview(sample, {}, true, opts({ priority: 'camera' }));
+    await wait();
+    assert.equal(requests.filter(r => r.depth).length, 1, 'one viewport frame');
+    assert.equal(requests.filter(r => !r.depth).length, 1, 'one camera frame');
+    assert.equal(images.filter(Boolean).length, 1, 'camera panel got a frame');
+    assert.equal(backdrops.length, 1, 'viewport got a frame');
+
+    // Same request again does not re-render anything.
+    const count = requests.length;
+    requestPreview(sample, {}, true, opts({ priority: 'camera' }));
+    await wait();
+    assert.equal(requests.length, count, 'no request storm for an unchanged state');
+
+    // Orbit: viewport has priority and camera stays untouched (its key is unchanged).
+    requestPreview(sample, {}, true, opts({ priority: 'viewport', interactive: true },
+      { overrideCameraPose: { position: [60, 90, 50], forward: [0, 0, -1], roll_deg: 0, fov_deg: 60 } }));
+    await wait(30);
+    assert.ok(requests.slice(count).every(r => r.depth), 'only viewport frames while orbiting');
+    await wait();
+    assert.equal(requests.slice(count).filter(r => !r.depth).length, 0, 'camera not re-rendered after orbit');
+
+    // Scrub: camera first, then viewport refreshed once when idle.
+    const before = requests.length;
+    requestPreview({ ...sample, replay_ms: 2500 }, {}, true, opts({ priority: 'camera' }));
+    await wait();
+    const added = requests.slice(before);
+    assert.equal(added.length, 2);
+    assert.ok(!added[0].depth && added[0].replay_ms === 2500, 'camera frame first');
+    assert.ok(added[1].depth && added[1].replay_ms === 2500, 'viewport refreshed afterwards');
+
+    // Playing: camera interactive, viewport deferred until playback settles.
+    const beforePlay = requests.length;
+    requestPreview({ ...sample, replay_ms: 3000 }, {}, true, opts({ priority: 'camera', interactive: true }));
+    await wait(40);
+    assert.ok(requests.slice(beforePlay).every(r => !r.depth), 'only camera frames while playing');
+    await wait();
+    assert.ok(requests.slice(beforePlay).some(r => r.depth), 'viewport caught up after idle');
+
+    // Camera view: one frame feeds both.
+    const pose = frameRequestBody(sample, { target: 'camera' });
+    const shareOpts = opts({ priority: 'camera' }, {
+      shared: true,
+      overrideCameraPose: { position: pose.position, forward: pose.forward, roll_deg: pose.roll_deg, fov_deg: pose.fov_deg },
+    });
+    const beforeShare = requests.length, imagesBefore = images.length, backdropsBefore = backdrops.length;
+    requestPreview({ ...sample, replay_ms: 4000 }, {}, true, shareOpts);
+    await wait();
+    assert.equal(requests.length - beforeShare, 1, 'camera view needs a single frame');
+    assert.ok(images.length > imagesBefore && backdrops.length > backdropsBefore, 'both consumers fed');
+  } finally {
+    resetPreview();
+    globalThis.fetch = originalFetch;
+    globalThis.createImageBitmap = originalDecode;
+  }
+  const cam = frameRequestBody(sample, { target: 'camera' });
+  const vpWide = frameRequestBody(sample, { target: 'viewport', aspect: 2 });
+  const vpNarrow = frameRequestBody(sample, { target: 'viewport', aspect: 1 });
+  assert.ok(canShareCameraFrame(vpWide, cam));
+  assert.ok(!canShareCameraFrame(vpNarrow, cam), 'narrower viewport cannot feed a 16:9 panel');
+  assert.ok(!canShareCameraFrame({ ...vpWide, fov_deg: 50 }, cam));
+});
