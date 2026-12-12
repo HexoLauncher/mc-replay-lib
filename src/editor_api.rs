@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -114,11 +114,11 @@ pub struct EditorSession {
     display_name: String,
     is_uploaded_temp: bool,
     archive: ReplayArchive,
-    entity_timeline: Option<EntityTimeline>,
-    game_state: ReplayGameState,
-    player_map: BTreeMap<String, String>,
+    entity_timeline: Arc<Option<EntityTimeline>>,
+    game_state: Arc<ReplayGameState>,
+    player_map: Arc<BTreeMap<String, String>>,
     /// Decoded block world for the live terrain map, built on first use.
-    live_world: Mutex<Option<LiveWorld>>,
+    live_world: Arc<Mutex<Option<LiveWorld>>>,
 }
 
 struct LiveWorld {
@@ -256,10 +256,10 @@ impl EditorSession {
             display_name,
             is_uploaded_temp,
             archive,
-            entity_timeline,
-            game_state,
-            player_map,
-            live_world: Mutex::new(None),
+            entity_timeline: Arc::new(entity_timeline),
+            game_state: Arc::new(game_state),
+            player_map: Arc::new(player_map),
+            live_world: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -502,7 +502,7 @@ impl EditorSession {
     }
 
     pub fn entities_at(&self, time_ms: u64) -> Vec<LiveEntityDto> {
-        let Some(timeline) = &self.entity_timeline else {
+        let Some(timeline) = self.entity_timeline.as_ref() else {
             return Vec::new();
         };
         let mut cursor = timeline.cursor();
@@ -535,6 +535,7 @@ impl EditorSession {
     /// `[time_ms, x, y, z, head_yaw, pitch]`, for following it with the camera.
     pub fn entity_path(&self, entity_id: u32, start_ms: u64, end_ms: u64) -> Vec<[f64; 6]> {
         self.entity_timeline
+            .as_ref()
             .as_ref()
             .map(|t| t.path(entity_id, start_ms, end_ms.max(start_ms)))
             .unwrap_or_default()
@@ -642,20 +643,37 @@ impl EditorSession {
                 self.path.clone()
             }
         };
+        let started = std::time::Instant::now();
         save_replay_edits(&self.path, &dest, edits)?;
+        eprintln!("editor save archive: {:?}", started.elapsed());
         let editor_state = match &edits.camera_track {
             Some(track) => self.write_flashback_editor_state(&dest, track)?,
             None => None,
         };
-        let refreshed = if dest == self.path {
+        let refreshing = std::time::Instant::now();
+        let refreshed = if dest != self.path {
+            None
+        } else if edits.trim_range_ms.is_some() {
             Some(Self::open_internal(
                 self.path.clone(),
                 self.display_name.clone(),
                 false,
             )?)
         } else {
-            None
+            // Metadata edits leave packets and their timestamps intact. Refresh the archive
+            // metadata and reuse the decoded timelines and terrain from this session.
+            Some(Self {
+                path: self.path.clone(),
+                display_name: self.display_name.clone(),
+                is_uploaded_temp: false,
+                archive: ReplayArchive::open(&self.path)?,
+                entity_timeline: Arc::clone(&self.entity_timeline),
+                game_state: Arc::clone(&self.game_state),
+                player_map: Arc::clone(&self.player_map),
+                live_world: Arc::clone(&self.live_world),
+            })
         };
+        eprintln!("editor save refresh: {:?}", refreshing.elapsed());
         Ok((
             SaveOutcome {
                 archive: dest,

@@ -422,12 +422,13 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       const rendered = viewportState.isRendered;
       const fog = viewportState.fog;
       const shaders = viewportState.shaders;
+      const shaderPack = viewportState.requestedShaderPack;
       const previewStarting = preview.starting;
       const exporting = exportState.isRunning;
       view.previewRefreshEpoch;
 
       untrack(() => {
-        setPreviewViewSettings({ renderDistance: viewportState.distance, fog, shaders });
+        setPreviewViewSettings({ renderDistance: viewportState.distance, fog, shaders, shaderPack });
         if (exporting) return;
         if (!online || !summary || previewStarting) return;
         const sample = sampleTrack(track, playhead);

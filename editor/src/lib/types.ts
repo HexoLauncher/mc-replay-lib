@@ -140,6 +140,8 @@ export interface ExportRequest {
   fps: number;
   start_ms: number;
   end_ms: number;
+  shader_pack?: string;
+  shaders?: boolean;
 }
 
 export interface ExportStatus {
@@ -227,6 +229,7 @@ export interface FrameRequest {
   render_distance?: number;
   fog?: boolean;
   shaders?: boolean;
+  shader_pack?: string;
   wait_terrain?: boolean;
   max_wait_frames?: number;
 }
@@ -254,6 +257,7 @@ export interface PreviewStatus {
     fps?: number;
     shaders?: {
       available?: boolean;
+      pack_selection?: boolean;
       enabled?: boolean;
       in_use?: boolean;
       pack?: string | null;

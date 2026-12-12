@@ -68,6 +68,8 @@ test('client preview requests the newest pose only, at reduced size while intera
     assert.equal(requests.at(-1).body.height, 450, 'settles to full size after interaction');
 
     const body = frameRequestBody(sample, { aspect: 2 });
+    assert.equal('shader_pack' in body, false);
+    assert.equal(frameRequestBody(sample, {}, { shaderPack: 'BSL.zip' }).shader_pack, 'BSL.zip');
     assert.equal(body.width, 904);
     assert.equal(body.replay_ms, 1000);
 

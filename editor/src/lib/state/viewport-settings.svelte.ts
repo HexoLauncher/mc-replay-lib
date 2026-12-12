@@ -3,7 +3,7 @@ import type { PreviewStatus } from '../types.js';
 
 export interface SettingsStorage {
   read(): Record<string, unknown>;
-  write(value: { renderDistance: number; fog: boolean; shaders: boolean }): void;
+  write(value: { renderDistance: number; fog: boolean; shaders: boolean; shaderPack?: string }): void;
 }
 
 export interface ViewportViewStateSnapshot {
@@ -40,6 +40,15 @@ export class ViewportSettings {
   shaderPack = $state('');
   /** Shader packs detected in the client's shaderpacks/ directory. */
   shaderPacks = $state.raw<string[]>([]);
+  shaderPackSelection = $state(false);
+  #activeShaderPack = $state('');
+  #preferredShaderPack = $state('');
+  readonly requestedShaderPack = $derived(
+    this.shaderPackSelection && this.shaderPacks.includes(this.#preferredShaderPack)
+      ? this.#preferredShaderPack
+      : undefined,
+  );
+  readonly selectedShaderPack = $derived(this.requestedShaderPack ?? this.#activeShaderPack);
   shaderEnabled = $state(false);
   shaderInUse = $state(false);
   shaderActionBusy = $state<'install' | 'import' | null>(null);
@@ -55,6 +64,7 @@ export class ViewportSettings {
       renderDistance: this.distance,
       fog: this.fog,
       shaders: this.shaders,
+      ...(this.requestedShaderPack ? { shaderPack: this.requestedShaderPack } : {}),
     };
   }
 
@@ -65,15 +75,22 @@ export class ViewportSettings {
       this.distance = clamp(Math.round(Number(saved.renderDistance) || 16), 2, 32);
       this.fog = typeof saved.fog === 'boolean' ? saved.fog : false;
       this.shaders = typeof saved.shaders === 'boolean' ? saved.shaders : true;
+      this.#preferredShaderPack = typeof saved.shaderPack === 'string' ? saved.shaderPack : '';
     } catch {
       this.distance = 16;
       this.fog = false;
       this.shaders = true;
+      this.#preferredShaderPack = '';
     }
   }
 
   persist() {
-    this.#storage?.write(this.frameSettings);
+    this.#storage?.write({
+      renderDistance: this.distance,
+      fog: this.fog,
+      shaders: this.shaders,
+      ...(this.#preferredShaderPack ? { shaderPack: this.#preferredShaderPack } : {}),
+    });
   }
 
   setDistance(value: number) {
@@ -88,6 +105,12 @@ export class ViewportSettings {
 
   setShaders(enabled: boolean) {
     this.shaders = enabled;
+    this.persist();
+  }
+
+  setShaderPack(name: string) {
+    if (!this.shaderPackSelection || !this.shaderPacks.includes(name)) return;
+    this.#preferredShaderPack = name;
     this.persist();
   }
 
@@ -119,6 +142,8 @@ export class ViewportSettings {
 
   applyShaderStatus(online: boolean, shaders?: NonNullable<PreviewStatus['client']>['shaders']) {
     this.shaderClientOnline = online;
+    this.shaderPackSelection = online && shaders?.available === true && shaders.pack_selection === true;
+    this.#activeShaderPack = online && shaders?.available ? shaders.pack ?? '' : '';
     if (!online) {
       this.irisAvailable = false;
       this.shaderPack = '';

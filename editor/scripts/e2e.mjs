@@ -195,7 +195,10 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
       minecraft: '26.1.2',
       instance: 'mock-preview',
       address: '127.0.0.1:19999',
-      client: { minecraft: '26.1.2', backend: 'flashback', ready: true, replay_open: true, fps: 60 },
+      client: {
+        minecraft: '26.1.2', backend: 'flashback', ready: true, replay_open: true, fps: 60,
+        shaders: { available: true, pack_selection: true, enabled: true, in_use: true, pack: 'BSL.zip', packs: ['BSL.zip', 'Test.zip'] },
+      },
     }),
   }));
 
@@ -319,6 +322,7 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
       height: body.height,
       interactive: Boolean(body.interactive),
       depth: Boolean(body.depth),
+      shader_pack: body.shader_pack,
     });
     if (mockState.framePng) {
       await route.fulfill({ status: 200, headers: cors, contentType: 'image/png', body: Buffer.from(
@@ -544,6 +548,17 @@ try {
   assert.ok(initialCount >= 2, `Expected at least 2 initial keyframes, got ${initialCount}`);
   assert.equal((await control('outputClock').textContent())?.trim(), '00:00.000');
   assert.match((await control('tlKeySummary').textContent()) ?? '', new RegExp(`${initialCount} 個關鍵影格`));
+
+  const shadingOptions = page.getByRole('button', { name: '視埠著色選項' });
+  await shadingOptions.click();
+  const shaderPack = control('shaderPackList');
+  await shaderPack.waitFor({ state: 'visible' });
+  assert.equal((await shaderPack.textContent()).trim(), 'BSL');
+  await shaderPack.click();
+  await page.getByRole('option', { name: 'Test', exact: true }).click();
+  await waitUntil(() => mockState.frameRequests.some(r => r.shader_pack === 'Test.zip'), 'Selecting a shader pack must request a frame using that pack');
+  await page.keyboard.press('Escape');
+  await shaderPack.waitFor({ state: 'hidden' });
 
   // 2. Scrub timeline ruler -> output clock changes
   const tlBox = await control('timelineCanvas').boundingBox();
@@ -866,6 +881,8 @@ try {
   assert.equal(mockState.saveCalls.length, savesBefore + 1, 'Export must save recording before starting');
   assert.equal(mockState.reopenCalls, reopensBefore + 1, 'Export must reopen recording on preview client');
   assert.equal(mockState.exportStarts.length, 1, 'Pass 1 must POST /api/preview/export once');
+  assert.equal(mockState.exportStarts[0].shader_pack, 'Test.zip', 'Export must apply the selected shader pack');
+  assert.equal(mockState.exportStarts[0].shaders, true, 'Export must preserve the viewport shader toggle');
   assert.match(mockState.exportStarts[0].output, /_mask\.mp4$/i, 'Pass 1 output must end with _mask.mp4');
   assert.equal((await control('exportStepBadge').textContent())?.trim(), '1/2', 'Pass 1 must show 1/2 badge');
   assert.equal(await control('previewExportOverlay').isVisible(), true, 'Preview area must show exporting overlay');

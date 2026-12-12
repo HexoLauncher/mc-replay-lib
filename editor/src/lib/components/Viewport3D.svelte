@@ -17,6 +17,7 @@
   import { Checkbox } from './ui/checkbox/index.js';
   import Kbd from './ui/kbd.svelte';
   import { Label } from './ui/label/index.js';
+  import { Select, SelectContent, SelectItem, SelectTrigger } from './ui/select/index.js';
   import { Separator } from './ui/separator/index.js';
   import { Slider } from './ui/slider/index.js';
   import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group/index.js';
@@ -288,9 +289,20 @@
             </div>
           {/if}
           {#if editor.viewport.shaderPacks.length > 1}
-            <div data-control="shaderPackList" class="mcr:rounded-sm mcr:border mcr:border-border/70 mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
-              已偵測 {editor.viewport.shaderPacks.length} 個光影包（目前：{editor.viewport.shaderPack || '未啟用'}）
-            </div>
+            <Select
+              value={editor.viewport.selectedShaderPack}
+              onValueChange={(name) => editor.viewport.setShaderPack(name)}
+              disabled={!editor.viewport.shaderPackSelection || editor.exportState.isRunning}
+            >
+              <SelectTrigger data-control="shaderPackList" aria-label="光影包" class="mcr:w-full">
+                {editor.viewport.selectedShaderPack.replace(/\.zip$/i, '') || '選擇光影包'}
+              </SelectTrigger>
+              <SelectContent>
+                {#each editor.viewport.shaderPacks as pack (pack)}
+                  <SelectItem value={pack} label={pack.replace(/\.zip$/i, '')} />
+                {/each}
+              </SelectContent>
+            </Select>
           {/if}
           {#if editor.canImportShaderPacks}
             <Button

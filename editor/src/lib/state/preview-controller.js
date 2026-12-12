@@ -34,6 +34,7 @@ export function frameRequestBody(sample, options = {}, viewSettings = {}) {
     ...(Number.isFinite(viewSettings.renderDistance) ? { render_distance: viewSettings.renderDistance } : {}),
     ...(typeof viewSettings.fog === 'boolean' ? { fog: viewSettings.fog } : {}),
     ...(typeof viewSettings.shaders === 'boolean' ? { shaders: viewSettings.shaders } : {}),
+    ...(viewSettings.shaderPack ? { shader_pack: viewSettings.shaderPack } : {}),
   };
 }
 
@@ -106,7 +107,7 @@ export function createPreview(backend, { onImage, onStatus } = {}) {
   let epoch = 0;
   let frameObjectUrl = null;
   let viewportFrameConsumer = null;
-  /** Client view settings sent with every frame: render distance (chunks), fog, shaders. */
+  /** Client view settings sent with every frame. */
   let viewSettings = {};
 
   function setPreviewViewSettings(settings) {

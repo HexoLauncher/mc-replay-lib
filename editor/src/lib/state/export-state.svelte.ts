@@ -188,6 +188,7 @@ export interface StartExportContext {
   trimStartSec: string | number;
   trimEndSec: string | number;
   previewQuickModePending?: boolean;
+  shaderPack?: { name: string; enabled: boolean };
   pollIntervalMs?: number;
   onSaved?: () => void;
   onStatus?: (message: string) => void;
@@ -613,6 +614,7 @@ export class ExportState {
       fps: run.fps,
       start_ms: run.startMs,
       end_ms: run.endMs,
+      ...(run.ctx.shaderPack ? { shader_pack: run.ctx.shaderPack.name, shaders: run.ctx.shaderPack.enabled } : {}),
     }, signal);
     signal.throwIfAborted();
 

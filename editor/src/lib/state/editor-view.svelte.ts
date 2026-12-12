@@ -547,6 +547,9 @@ export class EditorView {
       trimStartSec: this.archive.trimStart,
       trimEndSec: this.archive.trimEnd,
       previewQuickModePending: this.preview.quickModePending,
+      shaderPack: this.viewport.requestedShaderPack
+        ? { name: this.viewport.requestedShaderPack, enabled: this.viewport.shaders }
+        : undefined,
       onSaved: () => {
         this.cameraDocument.markSaved(savedTrackId);
         this.maskDocument.markSaved(savedMaskId);

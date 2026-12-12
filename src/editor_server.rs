@@ -1266,6 +1266,10 @@ fn handle_api(
         ("POST", "/api/replay/save") => {
             let payload: SaveReplayRequest =
                 serde_json::from_slice(&req.body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let _bridge_save_guard = server
+                .bridge_save_lock
+                .write()
+                .map_err(|_| "bridge save lock poisoned")?;
             let session = server.require_session("尚未載入任何錄影檔")?;
             let out_ref = payload
                 .output_path
@@ -1274,10 +1278,6 @@ fn handle_api(
                 .filter(|s| !s.is_empty())
                 .map(Path::new);
             let target_path = out_ref.unwrap_or_else(|| session.path());
-            let _bridge_save_guard = server
-                .bridge_save_lock
-                .write()
-                .map_err(|_| "bridge save lock poisoned")?;
             let bridge_guard = match prepare_bridge_for_save(server, &session, target_path) {
                 Ok(guard) => guard,
                 Err(reply) => return Ok(reply),

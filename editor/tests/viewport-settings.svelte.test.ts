@@ -2,6 +2,33 @@ import { describe, expect, it, vi } from 'vitest';
 import { ViewportSettings } from '../src/lib/state/viewport-settings.svelte.js';
 
 describe('ViewportSettings', () => {
+  it('preselects the active pack and restores a saved choice when the bridge supports it', () => {
+    let saved: Record<string, unknown> = {};
+    const storage = { read: () => saved, write: (value: typeof saved) => { saved = value; } };
+    const settings = new ViewportSettings();
+    settings.attachStorage(storage);
+    const status = { available: true, pack_selection: true, pack: 'BSL.zip', packs: ['BSL.zip', 'Other'] };
+    settings.applyShaderStatus(true, status);
+    expect(settings.selectedShaderPack).toBe('BSL.zip');
+    expect(settings.frameSettings).not.toHaveProperty('shaderPack');
+
+    settings.setShaderPack('Other');
+    expect(settings.frameSettings.shaderPack).toBe('Other');
+
+    const restored = new ViewportSettings();
+    restored.attachStorage(storage);
+    restored.applyShaderStatus(true, { ...status, pack_selection: undefined });
+    expect(restored.selectedShaderPack).toBe('BSL.zip');
+    expect(restored.frameSettings).not.toHaveProperty('shaderPack');
+    restored.setFog(true);
+    expect(saved.shaderPack).toBe('Other');
+    restored.applyShaderStatus(true, status);
+    expect(restored.selectedShaderPack).toBe('Other');
+    restored.applyShaderStatus(true, { ...status, packs: ['BSL.zip'] });
+    expect(restored.selectedShaderPack).toBe('BSL.zip');
+    expect(restored.frameSettings).not.toHaveProperty('shaderPack');
+  });
+
   it('loads, clamps, and persists distance, fog, and shaders', () => {
     let saved: Record<string, unknown> = { renderDistance: 99, fog: true, shaders: false };
     const write = vi.fn((value: { renderDistance: number; fog: boolean; shaders: boolean }) => {

@@ -538,16 +538,9 @@ fn write_archive_or_dir(
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-    let swap = (|| -> Result<()> {
-        if target.exists() {
-            fs::remove_file(target)?;
-        }
-        fs::rename(&tmp_path, target)?;
-        Ok(())
-    })();
-    if let Err(err) = swap {
+    if let Err(err) = fs::rename(&tmp_path, target) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(err);
+        return Err(err.into());
     }
     Ok(())
 }
@@ -589,13 +582,12 @@ fn write_zip_file(
     } else {
         let mut zip_in = ZipArchive::new(File::open(source)?)?;
         for idx in 0..zip_in.len() {
-            let mut entry = zip_in.by_index(idx)?;
+            let entry = zip_in.by_index(idx)?;
             let name = entry.name().replace('\\', "/");
             if entry.is_dir() || replacements.contains_key(&name) || removals.contains(&name) {
                 continue;
             }
-            zip_out.start_file(&name, options)?;
-            io::copy(&mut entry, &mut zip_out)?;
+            zip_out.raw_copy_file_rename(entry, name)?;
         }
     }
 
