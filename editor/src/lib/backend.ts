@@ -1,6 +1,7 @@
 import bundledDemoTrack from './assets/camera_free_12s.json' with { type: 'json' };
 import type {
-  ArchiveEdits, CameraTrack, EntitySample, FrameRequest, ImportedTrack,
+  ArchiveEdits, BridgeMaskRequest, BridgeMaskStatus, CameraTrack, EntitySample,
+  ExportRequest, ExportStateName, ExportStatus, FrameRequest, ImportedTrack,
   OccupancyBox, PreviewStatus, ReplayEntity, ReplayMarker, ReplaySummary,
   TerrainMeshRequest, TrackExportFormat,
 } from './types.js';
@@ -27,9 +28,28 @@ export interface EditorBackend {
     summary: ReplaySummary;
     saved_path: string;
     flashback_editor_state: string | null;
+    bridge_reopened?: boolean;
   }>>;
   downloadReplay(edits: ArchiveEdits, signal?: AbortSignal): Promise<Response>;
+  getMask?(signal?: AbortSignal): Promise<BridgeMaskStatus>;
+  setMask?(payload: BridgeMaskRequest, signal?: AbortSignal): Promise<BridgeMaskStatus>;
+  reopenPreview?(signal?: AbortSignal): Promise<Ok<Record<string, unknown>>>;
+  startExport?(request: ExportRequest, signal?: AbortSignal): Promise<Ok<{ state?: ExportStateName }>>;
+  exportStatus?(signal?: AbortSignal): Promise<ExportStatus>;
+  cancelExport?(signal?: AbortSignal): Promise<Ok<{ state?: ExportStateName }>>;
+  /** Optional host-provided native save file picker (e.g. Tauri dialog). */
+  pickSavePath?(suggestedPath: string): Promise<string | null>;
   demoTrack?(signal?: AbortSignal): Promise<CameraTrack>;
+}
+
+export interface HttpApiError extends Error {
+  status?: number;
+  starting?: boolean;
+  progress?: string | null;
+  offline?: boolean;
+  unsupported?: boolean;
+  busy?: boolean;
+  quick_mode_pending?: boolean;
 }
 
 export function createHttpBackend(baseUrl: string): EditorBackend {
@@ -40,14 +60,16 @@ export function createHttpBackend(baseUrl: string): EditorBackend {
     if (response.ok) return response;
     const error = await response.json().catch(() => null);
     init.signal?.throwIfAborted();
-    const err = new Error(error?.error || `HTTP ${response.status}`) as Error & {
-      starting?: boolean;
-      progress?: string | null;
-    };
+    const err = new Error(error?.error || `HTTP ${response.status}`) as HttpApiError;
+    err.status = response.status;
     if (error?.starting) {
       err.starting = true;
       err.progress = error.progress ?? null;
     }
+    if (error?.offline) err.offline = true;
+    if (error?.unsupported) err.unsupported = true;
+    if (error?.busy) err.busy = true;
+    if (error?.quick_mode_pending) err.quick_mode_pending = true;
     throw err;
   }
 
@@ -99,6 +121,12 @@ export function createHttpBackend(baseUrl: string): EditorBackend {
     saveReplay: (outputPath, edits, signal) =>
       json('/api/replay/save', postJson({ output_path: outputPath, edits }, signal)),
     downloadReplay: (edits, signal) => request('/api/replay/download', postJson(edits, signal)),
+    getMask: signal => json('/api/preview/mask', { signal }),
+    setMask: (payload, signal) => json('/api/preview/mask', postJson(payload, signal)),
+    reopenPreview: signal => json('/api/preview/reopen', postJson({}, signal)),
+    startExport: (payload, signal) => json('/api/preview/export', postJson(payload, signal)),
+    exportStatus: signal => json('/api/preview/export', { signal }),
+    cancelExport: signal => json('/api/preview/export/cancel', postJson({}, signal)),
     async demoTrack(signal) {
       const response = await fetch(origin + '/demo/camera_free_12s.json', { signal });
       if (response.ok) return response.json();

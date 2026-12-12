@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Tooltip as TooltipPrimitive } from 'bits-ui';
   import { cn } from '../../../utils.js';
-  import { getPortalTarget } from '../portal.js';
+  import { getEditorOptional } from '../portal.js';
 
   let {
     ref = $bindable(null),
@@ -10,7 +10,8 @@
     ...restProps
   }: TooltipPrimitive.ContentProps = $props();
 
-  const portalTarget = $derived(getPortalTarget());
+  const editor = getEditorOptional();
+  const portalTarget = $derived(editor?.portalTarget);
 </script>
 
 <TooltipPrimitive.Portal to={portalTarget} disabled={!portalTarget}>

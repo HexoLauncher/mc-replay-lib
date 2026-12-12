@@ -20,6 +20,7 @@ export function bindEditorShortcuts({ root, view, viewport, editors2d, recording
       event.target.closest('input,select,textarea,[contenteditable]:not([contenteditable="false"])') ||
       view.pathDialogOpen ||
       view.archiveDialogOpen ||
+      view.exportState.dialogOpen ||
       root.querySelector('dialog[open], [role="dialog"]')
     ) return;
     if (viewport.getViewState().modalText) { viewport.handleKeyDown(event); return; }
@@ -29,7 +30,7 @@ export function bindEditorShortcuts({ root, view, viewport, editors2d, recording
     if (event.defaultPrevented) return;
 
     if (event.code === 'Space') { event.preventDefault(); view.togglePlayback(); }
-    else if (event.key === 'Delete') { event.preventDefault(); view.deleteSelectedKeys(); }
+    else if (event.key === 'Delete') { event.preventDefault(); view.deleteActiveSelection(); }
     else if (event.ctrlKey && event.key.toLowerCase() === 'z') { event.preventDefault(); view.undo(); }
     else if (event.ctrlKey && event.key.toLowerCase() === 'y') { event.preventDefault(); view.redo(); }
     else if (event.ctrlKey && event.key.toLowerCase() === 's') { event.preventDefault(); void recordings.saveTrack(); }

@@ -36,6 +36,7 @@
   --color-destructive: var(--mcr-destructive);
   --color-destructive-foreground: var(--mcr-destructive-foreground);
   --color-warning: var(--mcr-warning);
+  --color-success: var(--mcr-success);
   --color-border: var(--mcr-border);
   --color-border-strong: var(--mcr-border-strong);
   --color-input: var(--mcr-input);
@@ -68,6 +69,7 @@
     --mcr-destructive: #ff6b6b;
     --mcr-destructive-foreground: #2a0b0b;
     --mcr-warning: #ffa347;
+    --mcr-success: #46c878;
     --mcr-border: #342d30;
     --mcr-border-strong: #433c3f;
     --mcr-input: #21191c;

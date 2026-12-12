@@ -254,6 +254,27 @@ impl ReplayArchive {
                     track.validate().map_err(ReplayError::Invalid)?;
                     return Ok(Some(track));
                 }
+                if let Metadata::Flashback(meta) = &self.metadata {
+                    let uuid: String = meta
+                        .uuid
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                        .collect();
+                    if !uuid.is_empty()
+                        && let Some(bytes) = read_optional_entry(
+                            &self.path,
+                            &format!("editor_states/{uuid}.json"),
+                            MAX_JSON_BYTES,
+                        )?
+                    {
+                        let val: Value = serde_json::from_slice(&bytes)?;
+                        if let Ok(track) =
+                            timeline_io::flashback_editor_state_to_track(&val, default_fov_deg)
+                        {
+                            return Ok(Some(track));
+                        }
+                    }
+                }
                 if let Some(bytes) =
                     read_optional_entry(&self.path, "editor_state.json", MAX_JSON_BYTES)?
                 {
@@ -265,6 +286,39 @@ impl ReplayArchive {
                     }
                 }
                 Ok(None)
+            }
+        }
+    }
+
+    /// Reads the saved block mask schedule (`mcreplay/mask.json`), if present.
+    /// Invalid or unrecognized JSON is logged and ignored instead of failing open.
+    pub fn mask_schedule(&self) -> Option<archive_edit::MaskSchedule> {
+        let bytes = match read_optional_entry(
+            &self.path,
+            archive_edit::MASK_ARCHIVE_ENTRY,
+            MAX_JSON_BYTES,
+        ) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return None,
+            Err(err) => {
+                eprintln!(
+                    "warning: failed to read {} from {}: {err}",
+                    archive_edit::MASK_ARCHIVE_ENTRY,
+                    self.path.display()
+                );
+                return None;
+            }
+        };
+        let text = decode_json_text(&bytes);
+        match serde_json::from_str::<archive_edit::MaskSchedule>(&text) {
+            Ok(schedule) => Some(schedule.normalized()),
+            Err(err) => {
+                eprintln!(
+                    "warning: ignoring invalid {} in {}: {err}",
+                    archive_edit::MASK_ARCHIVE_ENTRY,
+                    self.path.display()
+                );
+                None
             }
         }
     }

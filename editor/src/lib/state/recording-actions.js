@@ -176,6 +176,7 @@ export function createRecordingActions(context) {
     const edits = {};
     if (view.archive.writeTrack) edits.camera_track = cleanTrackForExport(track);
     if (view.archive.writeMarkers) edits.markers = markers;
+    if (view.archive.writeMask) edits.mask = view.maskDocument.schedule;
     if (view.archive.trim) {
       const s = Math.max(0, Math.round(Number(view.archive.trimStart) * 1000));
       const e = Math.max(0, Math.round(Number(view.archive.trimEnd) * 1000));
@@ -194,11 +195,13 @@ export function createRecordingActions(context) {
       const edits = buildArchiveEditsPayload();
       const outputPath = view.archive.outputPath.trim() || null;
       const savedState = edits.camera_track ? view.cameraDocument.stateId : null;
+      const savedMaskState = edits.mask ? view.maskDocument.stateId : null;
       view.archiveDialogOpen = false;
       status('正在寫入錄影檔…');
       const json = await backend.saveReplay(outputPath, edits, signal);
       signal.throwIfAborted();
       if (savedState !== null) view.cameraDocument.markSaved(savedState);
+      if (savedMaskState !== null) view.maskDocument.markSaved(savedMaskState);
       applyReplaySummary(json.summary, false);
       status(json.flashback_editor_state
         ? `已寫入 Flashback 攝影機路徑：${json.flashback_editor_state}（Flashback 若正開著這個錄影，請先關閉錄影再重新開啟）`
@@ -212,6 +215,7 @@ export function createRecordingActions(context) {
     try {
       const edits = buildArchiveEditsPayload();
       const savedState = edits.camera_track ? view.cameraDocument.stateId : null;
+      const savedMaskState = edits.mask ? view.maskDocument.stateId : null;
       view.archiveDialogOpen = false;
       status('正在打包錄影壓縮檔…');
       const res = await backend.downloadReplay(edits, signal);
@@ -222,6 +226,7 @@ export function createRecordingActions(context) {
       signal.throwIfAborted();
       downloadBlob(blob, fileName, 'application/octet-stream');
       if (savedState !== null) view.cameraDocument.markSaved(savedState);
+      if (savedMaskState !== null) view.maskDocument.markSaved(savedMaskState);
       status(`已下載修改後的錄影檔：${fileName}`);
     } catch (err) {
       status(`下載錄影檔失敗：${err.message}`);

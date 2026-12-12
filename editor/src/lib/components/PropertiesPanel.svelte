@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BoxSelect from '@lucide/svelte/icons/box-select';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Copy from '@lucide/svelte/icons/copy';
   import Crosshair from '@lucide/svelte/icons/crosshair';
@@ -9,6 +10,7 @@
   import Upload from '@lucide/svelte/icons/upload';
   import { getEditor } from '../state/editor-view.svelte.js';
   import FollowPanel from './FollowPanel.svelte';
+  import MaskPanel from './MaskPanel.svelte';
   import ReplayContext from './ReplayContext.svelte';
   import { Badge } from './ui/badge/index.js';
   import { Button } from './ui/button/index.js';
@@ -74,6 +76,29 @@
               class="mcr:absolute mcr:-right-0.5 mcr:-top-0.5 mcr:min-w-[14px] mcr:rounded-full mcr:bg-primary mcr:px-1 mcr:text-center mcr:font-mono mcr:text-[9px] mcr:font-bold mcr:leading-[14px] mcr:text-primary-foreground"
             >
               {editor.replayData.contextCount}
+            </span>
+          </TabsTrigger>
+        </span>
+      {/snippet}
+    </Tip>
+
+    <Tip text="方塊遮罩" side="left">
+      {#snippet children(props)}
+        <span {...props} class="mcr:inline-flex">
+          <TabsTrigger
+            data-control="tabMask"
+            data-prop-tab="viewMaskPane"
+            value="viewMaskPane"
+            aria-label="方塊遮罩"
+            class="mcr:relative mcr:h-8 mcr:w-8 mcr:p-0 mcr:data-[state=active]:bg-primary-soft mcr:data-[state=active]:text-primary mcr:data-[state=active]:shadow-[inset_2px_0_0_var(--mcr-primary)]"
+          >
+            <BoxSelect class="mcr:h-4 mcr:w-4" />
+            <span
+              data-control="maskTabCount"
+              hidden={!editor.maskDocument.schedule.boxes.length}
+              class="mcr:absolute mcr:-right-0.5 mcr:-top-0.5 mcr:min-w-[14px] mcr:rounded-full mcr:bg-[#f15800] mcr:px-1 mcr:text-center mcr:font-mono mcr:text-[9px] mcr:font-bold mcr:leading-[14px] mcr:text-white"
+            >
+              {editor.maskDocument.schedule.boxes.length}
             </span>
           </TabsTrigger>
         </span>
@@ -232,6 +257,14 @@
       <div class="mcr:flex mcr:min-h-0 mcr:flex-1 mcr:flex-col mcr:gap-2.5 mcr:overflow-y-auto mcr:p-2.5">
         <ReplayContext />
       </div>
+    </TabsContent>
+
+    <TabsContent
+      value="viewMaskPane"
+      data-control="viewMaskPane"
+      class="prop-pane mcr:flex mcr:min-h-0 mcr:flex-1 mcr:flex-col mcr:overflow-hidden mcr:data-[state=inactive]:hidden"
+    >
+      <MaskPanel />
     </TabsContent>
 
     <TabsContent

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::archive_edit::{ArchiveEdits, save_replay_edits};
+use crate::archive_edit::{ArchiveEdits, MaskSchedule, save_replay_edits};
 use crate::camera::CameraTrack;
 use crate::entities::EntityTimeline;
 use crate::free_camera::{FreeCameraKeyframe, FreeCameraPose, FreeCameraTrack};
@@ -92,6 +92,8 @@ pub struct EditorReplaySummary {
     pub thumbnail_data_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terrain: Option<TerrainMapDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<MaskSchedule>,
 }
 
 /// A path as the OS spells it (Flashback lists recordings with `\` on Windows).
@@ -382,6 +384,7 @@ impl EditorSession {
             embedded_track,
             thumbnail_data_url,
             terrain,
+            mask: self.archive.mask_schedule(),
         })
     }
 
@@ -564,7 +567,25 @@ impl EditorSession {
         let existing = path
             .as_ref()
             .and_then(|p| fs::read(p).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .or_else(|| {
+                let uuid: String = meta
+                    .uuid
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    .collect();
+                if uuid.is_empty() {
+                    return None;
+                }
+                crate::read_optional_entry(
+                    &self.path,
+                    &format!("editor_states/{uuid}.json"),
+                    8 * 1024 * 1024,
+                )
+                .ok()
+                .flatten()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            });
         let replay = (!self.is_uploaded_temp).then(|| native_path_string(&self.path));
         let state = merge_flashback_editor_state(existing.as_ref(), track, "Scene 1", replay.as_deref());
         Some((format!("{}.json", meta.uuid), state, path))
@@ -588,7 +609,10 @@ impl EditorSession {
         // Flashback autosaves this file too; replace it whole rather than half-written.
         let temp = path.with_extension("json.mc-replay-tmp");
         fs::write(&temp, serde_json::to_vec(&state)?)?;
-        fs::rename(&temp, &path)?;
+        if let Err(err) = fs::rename(&temp, &path) {
+            let _ = fs::remove_file(&temp);
+            return Err(err.into());
+        }
         Ok(Some(path))
     }
 

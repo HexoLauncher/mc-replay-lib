@@ -15,6 +15,14 @@
   import { Tip } from './ui/tooltip/index.js';
 
   const editor = getEditor();
+
+  const maskLaneSummary = $derived.by(() => {
+    const boxes = editor.maskDocument.schedule.boxes;
+    const mode = editor.maskDocument.schedule.mode;
+    if (!boxes.length) return '尚無遮罩盒';
+    const modeLabel = mode === 'blacklist' ? '隱藏內部' : mode === 'whitelist' ? '僅顯示內部' : '已停用';
+    return `${boxes.length} 盒 · ${modeLabel}`;
+  });
 </script>
 
 <section class="area area-timeline mcr:flex mcr:min-h-0 mcr:min-w-0 mcr:flex-col mcr:overflow-hidden mcr:rounded-sm mcr:border mcr:border-border mcr:bg-card">
@@ -237,7 +245,7 @@
   <div class="area-body editor-split mcr:grid mcr:min-h-0 mcr:flex-1 mcr:grid-cols-[180px_minmax(0,1fr)]">
     <div class="channels mcr:flex mcr:min-h-0 mcr:flex-col mcr:border-r mcr:border-border mcr:bg-muted">
       <div class="channel-ruler mcr:h-6 mcr:shrink-0 mcr:border-b mcr:border-border mcr:bg-popover/60"></div>
-      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-1 mcr:items-center mcr:gap-2 mcr:border-b mcr:border-border/70 mcr:px-2.5">
+      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[34] mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-b mcr:border-border/70 mcr:px-2.5">
         <span class="lane-icon cam mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rotate-45 mcr:rounded-[1px] mcr:bg-[#ffbe32]"></span>
         <div class="mcr:min-w-0 mcr:leading-tight">
           <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">攝影機</strong>
@@ -246,7 +254,7 @@
           </small>
         </div>
       </div>
-      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-1 mcr:items-center mcr:gap-2 mcr:px-2.5">
+      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[34] mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-b mcr:border-border/70 mcr:px-2.5">
         <span class="lane-icon rec mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rounded-full mcr:bg-[#b38ae0]"></span>
         <div class="mcr:min-w-0 mcr:leading-tight">
           <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">錄影來源</strong>
@@ -255,6 +263,20 @@
           </small>
         </div>
       </div>
+      <button
+        type="button"
+        data-control="tlMaskLane"
+        class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[32] mcr:w-full mcr:cursor-pointer mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-0 mcr:bg-transparent mcr:px-2.5 mcr:text-left mcr:transition-colors mcr:hover:bg-row/60"
+        onclick={() => editor.selectPropertyTab('viewMaskPane')}
+      >
+        <span class="lane-icon mask mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rounded-[2px] mcr:bg-[#ffaa40]"></span>
+        <div class="mcr:min-w-0 mcr:leading-tight">
+          <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">遮罩</strong>
+          <small data-control="tlMaskSummary" class="mcr:block mcr:truncate mcr:text-[10px] mcr:text-muted-foreground">
+            {maskLaneSummary}
+          </small>
+        </div>
+      </button>
     </div>
     <div class="canvas-wrap timeline-wrap mcr:relative mcr:min-h-0 mcr:min-w-0 mcr:overflow-hidden mcr:bg-row">
       <canvas data-control="timelineCanvas" tabindex="0" aria-label="時間軸" bind:this={editor.refs.timelineCanvas}></canvas>

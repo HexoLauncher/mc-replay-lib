@@ -52,6 +52,27 @@
       src={editor.preview.url ?? undefined}
       class="mcr:h-full mcr:w-full mcr:object-contain"
     >
+    {#if editor.exportState.isRunning}
+      <div
+        data-control="previewExportOverlay"
+        class="mcr:absolute mcr:inset-0 mcr:flex mcr:flex-col mcr:items-center mcr:justify-center mcr:gap-2 mcr:bg-[#120d0f]/75 mcr:p-3 mcr:text-center mcr:backdrop-blur-[2px]"
+      >
+        <LoaderCircle class="mcr:h-5 mcr:w-5 mcr:animate-spin mcr:text-primary" />
+        <div class="mcr:text-xs mcr:font-semibold mcr:text-foreground">
+          {editor.exportState.phaseLabel}
+        </div>
+        <div class="mcr:font-mono mcr:text-[11px] mcr:text-muted-foreground">
+          影格 {editor.exportState.job.frame} / {editor.exportState.job.frames || '…'}
+        </div>
+        <button
+          type="button"
+          class="mcr:mt-0.5 mcr:cursor-pointer mcr:rounded-sm mcr:border mcr:border-border-strong mcr:bg-popover mcr:px-2.5 mcr:py-1 mcr:text-[11px] mcr:text-foreground mcr:hover:bg-card"
+          onclick={() => { editor.exportState.dialogOpen = true; }}
+        >
+          查看輸出進度
+        </button>
+      </div>
+    {/if}
     <div
       data-control="renderStatus"
       class={`camera-status mcr:pointer-events-none mcr:text-xs ${

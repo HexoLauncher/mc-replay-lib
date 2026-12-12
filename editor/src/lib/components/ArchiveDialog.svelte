@@ -64,6 +64,18 @@
             </Label>
           </div>
 
+          <div class="mcr:flex mcr:items-start mcr:gap-2">
+            <Checkbox
+              id={editor.id('writeMaskCheck')}
+              data-control="writeMaskCheck"
+              bind:checked={editor.archive.writeMask}
+              class="mcr:mt-0.5"
+            />
+            <Label for={editor.id('writeMaskCheck')} class="mcr:cursor-pointer mcr:text-[12px] mcr:leading-snug mcr:text-foreground">
+              方塊遮罩（<code class="mcr:rounded-[3px] mcr:bg-row mcr:px-1 mcr:font-mono mcr:text-[11px]">mcreplay/mask.json</code>）
+            </Label>
+          </div>
+
           <Separator class="mcr:my-0.5" />
 
           <div class="mcr:flex mcr:items-center mcr:gap-2">
@@ -88,8 +100,9 @@
                 id={editor.id('trimStartSec')}
                 data-control="trimStartSec"
                 type="number"
-                step="0.05"
+                step="any"
                 min="0"
+                disabled={!editor.archive.trim}
                 bind:value={editor.archive.trimStart}
                 class="mcr:h-7 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
               />
@@ -100,8 +113,9 @@
                 id={editor.id('trimEndSec')}
                 data-control="trimEndSec"
                 type="number"
-                step="0.05"
+                step="any"
                 min="0.05"
+                disabled={!editor.archive.trim}
                 bind:value={editor.archive.trimEnd}
                 class="mcr:h-7 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
               />

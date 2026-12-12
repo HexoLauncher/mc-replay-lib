@@ -87,6 +87,70 @@ export interface ReplayTerrain {
   heights: number[];
 }
 
+export type MaskMode = 'off' | 'blacklist' | 'whitelist';
+
+export interface MaskBox {
+  id: string;
+  name: string;
+  min: Vec3;
+  max: Vec3;
+  from_ms: number | null;
+  to_ms: number | null;
+  enabled: boolean;
+}
+
+export interface MaskSchedule {
+  mode: MaskMode;
+  boxes: MaskBox[];
+}
+
+export interface BridgeMaskBox {
+  box: [number, number, number, number, number, number];
+  from_ms: number | null;
+  to_ms: number | null;
+}
+
+export interface BridgeMaskRequest {
+  mode: MaskMode;
+  boxes: BridgeMaskBox[];
+}
+
+export interface BridgeMaskStatus {
+  ok?: boolean;
+  mode: MaskMode;
+  boxes: BridgeMaskBox[];
+  active?: number[];
+  hidden?: number;
+  available?: boolean;
+}
+
+export type ExportStateName =
+  | 'idle'
+  | 'preparing'
+  | 'rendering'
+  | 'encoding'
+  | 'done'
+  | 'failed'
+  | 'cancelled';
+
+export interface ExportRequest {
+  output: string;
+  width: number;
+  height: number;
+  fps: number;
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface ExportStatus {
+  state: ExportStateName;
+  frame: number;
+  frames: number;
+  output: string | null;
+  error: string | null;
+  elapsed_ms: number;
+}
+
 export interface ReplaySummary {
   format: ReplayFormat;
   path: string;
@@ -114,6 +178,7 @@ export interface ReplaySummary {
   embedded_track?: CameraTrack;
   thumbnail_data_url?: string;
   terrain?: ReplayTerrain;
+  mask?: MaskSchedule;
 }
 
 export interface ArchiveEdits {
@@ -121,6 +186,7 @@ export interface ArchiveEdits {
   markers?: ReplayMarker[];
   trim_range_ms?: [number, number];
   rename?: string;
+  mask?: MaskSchedule;
 }
 
 export type TrackExportFormat =

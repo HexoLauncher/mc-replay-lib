@@ -150,6 +150,7 @@ fn replay_mod_1_20_4_full_editor_session_and_writeback() {
                 camera_track: Some(track),
                 trim_range_ms: Some((500, 4500)),
                 rename: Some("Edited 1.20.4".into()),
+                mask: None,
             },
         )
         .unwrap();

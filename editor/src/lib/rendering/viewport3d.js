@@ -9,6 +9,7 @@ import {
   syncCanvasSize,
 } from '../core/math3d.js';
 import { buildChunkMesh, quadIndices, VERTEX_BYTES } from '../core/terrain-live.js';
+import { isBoxActiveAt } from '../core/mask.js';
 
 const AXIS_COLORS = {
   x: '#ff3352',
@@ -471,7 +472,13 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     showTerrain: true,
     showEntities: true,
     showGizmo: true,
+    showMasks: true,
+    replayMs: 0,
+    maskSchedule: { mode: 'off', boxes: [] },
+    selectedMaskId: null,
   };
+
+  let draftMaskBox = null;
 
   let lastTerrainRef = null;
   let hasFramedOnce = false;
@@ -877,6 +884,78 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     return Math.round((key?.pose.position[1] ?? orbit.target[1]) - 10);
   }
 
+  function raycastTerrainBlock(ray) {
+    const maxDist = clamp(orbit.distance * 4 + 120, 120, 480);
+    const hasSurface = hasLiveTerrain() || Boolean(state.terrain);
+    if (hasSurface) {
+      let prevT = 0.5;
+      let prevAbove = null;
+      for (let t = 0.5; t <= maxDist; t += 0.75) {
+        const p = add3(ray.origin, scale3(ray.dir, t));
+        const h = terrainHeightAt(p[0], p[2]);
+        if (h === null) {
+          prevAbove = null;
+          prevT = t;
+          continue;
+        }
+        const above = p[1] - h;
+        if (above <= 0 && prevAbove !== null && prevAbove >= 0) {
+          let lo = prevT, hi = t;
+          for (let it = 0; it < 6; it++) {
+            const mid = (lo + hi) * 0.5;
+            const mp = add3(ray.origin, scale3(ray.dir, mid));
+            const mh = terrainHeightAt(mp[0], mp[2]);
+            if (mh !== null && mp[1] <= mh) hi = mid;
+            else lo = mid;
+          }
+          const hp = add3(ray.origin, scale3(ray.dir, hi));
+          const hh = terrainHeightAt(hp[0], hp[2]) ?? hp[1];
+          return [Math.floor(hp[0]), Math.floor(hh), Math.floor(hp[2])];
+        }
+        prevAbove = above;
+        prevT = t;
+      }
+    }
+    const fallbackY = state.showTerrain && terrainMinY() !== null ? Math.round(terrainMinY()) : referenceGridY();
+    const planeHit = intersectRayPlane(ray, [0, fallbackY, 0], [0, 1, 0]);
+    if (planeHit) return [Math.floor(planeHit[0]), Math.floor(fallbackY), Math.floor(planeHit[2])];
+    return [Math.floor(orbit.target[0]), Math.floor(fallbackY), Math.floor(orbit.target[2])];
+  }
+
+  function intersectRayAABB(ray, bMin, bMax) {
+    let tMin = -Infinity, tMax = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const d = ray.dir[i];
+      if (Math.abs(d) < 1e-8) {
+        if (ray.origin[i] < bMin[i] || ray.origin[i] > bMax[i]) return null;
+      } else {
+        let t1 = (bMin[i] - ray.origin[i]) / d;
+        let t2 = (bMax[i] - ray.origin[i]) / d;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        tMin = Math.max(tMin, t1);
+        tMax = Math.min(tMax, t2);
+        if (tMin > tMax) return null;
+      }
+    }
+    const t = tMin >= 0 ? tMin : tMax;
+    if (t < 0) return null;
+    return { t, point: add3(ray.origin, scale3(ray.dir, t)) };
+  }
+
+  function maskFaceHandles(box) {
+    const x0 = box.min[0], y0 = box.min[1], z0 = box.min[2];
+    const x1 = box.max[0] + 1, y1 = box.max[1] + 1, z1 = box.max[2] + 1;
+    const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5, cz = (z0 + z1) * 0.5;
+    return [
+      { id: '-X', corner: 'min', axis: 0, normal: [-1, 0, 0], center: [x0, cy, cz] },
+      { id: '+X', corner: 'max', axis: 0, normal: [1, 0, 0], center: [x1, cy, cz] },
+      { id: '-Y', corner: 'min', axis: 1, normal: [0, -1, 0], center: [cx, y0, cz] },
+      { id: '+Y', corner: 'max', axis: 1, normal: [0, 1, 0], center: [cx, y1, cz] },
+      { id: '-Z', corner: 'min', axis: 2, normal: [0, 0, -1], center: [cx, cy, z0] },
+      { id: '+Z', corner: 'max', axis: 2, normal: [0, 0, 1], center: [cx, cy, z1] },
+    ];
+  }
+
   function buildSceneLinesAndTris(cam) {
     const lines = []; // 7 floats per vertex (2 vertices per segment)
     const tris = [];  // 7 floats per vertex (3 vertices per triangle)
@@ -963,6 +1042,60 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       pushLine([mx - 0.4, my, mz], [mx + 0.4, my, mz], 0.05, 0.05, 0.05, 0.9);
       pushLine([mx, my - 0.4, mz], [mx, my + 0.4, mz], 0.05, 0.05, 0.05, 0.9);
       pushLine([mx, my, mz - 0.4], [mx, my, mz + 0.4], 0.05, 0.05, 0.05, 0.9);
+    }
+
+    // 3b. Block Mask Boxes (Blender object-outline colors: #ffaa40 selected active, #f15800 selected dimmed, grey unselected)
+    if (state.showMasks) {
+      const pushBox = (bMin, bMax, lineCol, lineAlpha, fillAlpha) => {
+        const [x0, y0, z0] = bMin;
+        const [x1, y1, z1] = [bMax[0] + 1, bMax[1] + 1, bMax[2] + 1];
+        const c = [
+          [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+          [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+        ];
+        const [r, g, bCol] = lineCol;
+        for (let i = 0; i < 4; i++) {
+          pushLine(c[i], c[(i + 1) % 4], r, g, bCol, lineAlpha);
+          pushLine(c[i + 4], c[4 + ((i + 1) % 4)], r, g, bCol, lineAlpha);
+          pushLine(c[i], c[i + 4], r, g, bCol, lineAlpha);
+        }
+        if (fillAlpha > 0) {
+          const faces = [
+            [0, 1, 2, 3], [4, 5, 6, 7],
+            [0, 1, 5, 4], [2, 3, 7, 6],
+            [1, 2, 6, 5], [3, 0, 4, 7],
+          ];
+          for (const [a, b, d, e] of faces) {
+            pushTri(c[a], c[b], c[d], r, g, bCol, fillAlpha);
+            pushTri(c[a], c[d], c[e], r, g, bCol, fillAlpha);
+          }
+        }
+      };
+
+      const schedule = state.maskSchedule;
+      const modeOff = !schedule || schedule.mode === 'off';
+      for (const box of schedule?.boxes ?? []) {
+        const isSel = box.id === state.selectedMaskId;
+        const active = !modeOff && isBoxActiveAt(box, state.replayMs ?? 0);
+        if (isSel) {
+          pushBox(
+            box.min, box.max,
+            active ? [1.0, 0.667, 0.251] : [0.945, 0.345, 0.0],
+            active ? 0.96 : 0.6,
+            active ? 0.16 : 0.07,
+          );
+        } else {
+          pushBox(
+            box.min, box.max,
+            active ? [0.72, 0.72, 0.72] : [0.46, 0.46, 0.46],
+            active ? 0.75 : 0.35,
+            active ? 0.09 : 0.03,
+          );
+        }
+      }
+      if (draftMaskBox) {
+        pushBox(draftMaskBox.min, draftMaskBox.max, [1.0, 0.667, 0.251], 0.98, 0.2);
+      }
     }
 
     // 4. 3D Camera Bezier Spline + Elevation Stalks + Camera Pyramids
@@ -1318,6 +1451,63 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       void idx;
     }
 
+    // 4b. Mask Box Labels & Selected Box 6 Face Handles
+    if (state.showMasks) {
+      const schedule = state.maskSchedule;
+      const modeOff = !schedule || schedule.mode === 'off';
+      hudCtx.font = '600 11px Inter, "Segoe UI", sans-serif';
+      for (const box of schedule?.boxes ?? []) {
+        const isSel = box.id === state.selectedMaskId;
+        const active = !modeOff && isBoxActiveAt(box, state.replayMs ?? 0);
+        const topCenter = [
+          (box.min[0] + box.max[0] + 1) * 0.5,
+          box.max[1] + 1.15,
+          (box.min[2] + box.max[2] + 1) * 0.5,
+        ];
+        const p = projectPoint(topCenter, cam, width, height);
+        if (p.inFront) {
+          const sx = box.max[0] - box.min[0] + 1;
+          const sy = box.max[1] - box.min[1] + 1;
+          const sz = box.max[2] - box.min[2] + 1;
+          const label = isSel ? `${box.name} (${sx}×${sy}×${sz})` : box.name;
+          const tw = hudCtx.measureText(label).width;
+          hudCtx.fillStyle = isSel ? 'rgba(28, 22, 18, 0.85)' : 'rgba(24, 24, 24, 0.68)';
+          hudCtx.fillRect(p.x - tw / 2 - 5, p.y - 11, tw + 10, 15);
+          hudCtx.strokeStyle = isSel ? (active ? '#ffaa40' : '#f15800') : (active ? '#a0a0a0' : '#606060');
+          hudCtx.lineWidth = 1;
+          hudCtx.strokeRect(p.x - tw / 2 - 5, p.y - 11, tw + 10, 15);
+          hudCtx.fillStyle = isSel ? (active ? '#ffaa40' : '#f18a4c') : (active ? '#d8d8d8' : '#969696');
+          hudCtx.fillText(label, p.x - tw / 2, p.y);
+        }
+
+        if (isSel && viewMode !== 'camera' && !modal) {
+          for (const face of maskFaceHandles(box)) {
+            const fp = projectPoint(face.center, cam, width, height);
+            if (!fp.inFront) continue;
+            const hovered = hoverInfo?.kind === 'maskFace' && hoverInfo.boxId === box.id && hoverInfo.face.id === face.id;
+            const sz = hovered ? 5.5 : 4.2;
+            hudCtx.fillStyle = hovered ? '#ffaa40' : '#1e1e1e';
+            hudCtx.strokeStyle = hovered ? '#ffffff' : (active ? '#ffaa40' : '#f15800');
+            hudCtx.lineWidth = hovered ? 1.8 : 1.4;
+            hudCtx.fillRect(fp.x - sz, fp.y - sz, sz * 2, sz * 2);
+            hudCtx.strokeRect(fp.x - sz, fp.y - sz, sz * 2, sz * 2);
+          }
+        }
+      }
+      if (transformMode === 'maskBox' && !modal) {
+        const hint = '遮罩盒工具：在地形上拖曳繪製區域（預設高 8 格）· Esc 退出';
+        hudCtx.font = '600 11px Inter, "Segoe UI", sans-serif';
+        const tw = hudCtx.measureText(hint).width;
+        hudCtx.fillStyle = 'rgba(28, 22, 18, 0.88)';
+        hudCtx.fillRect(width / 2 - tw / 2 - 10, height - 30, tw + 20, 22);
+        hudCtx.strokeStyle = '#ffaa40';
+        hudCtx.lineWidth = 1;
+        hudCtx.strokeRect(width / 2 - tw / 2 - 10, height - 30, tw + 20, 22);
+        hudCtx.fillStyle = '#ffaa40';
+        hudCtx.fillText(hint, width / 2 - tw / 2, height - 15);
+      }
+    }
+
     for (const ring of rotationRings(cam, width, height)) {
       hudCtx.strokeStyle = hoverInfo?.kind === 'rotateRing' && hoverInfo.axis === ring.axis ? '#ffffff' : AXIS_COLORS[ring.axis];
       hudCtx.lineWidth = 2.5;
@@ -1556,6 +1746,24 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       }
     }
 
+    // 1b. Selected Mask Box Face Handles
+    if (state.showMasks && state.selectedMaskId && viewMode !== 'camera') {
+      const selBox = state.maskSchedule?.boxes?.find(b => b.id === state.selectedMaskId);
+      if (selBox) {
+        let bestFace = null, bestDist = 11;
+        for (const face of maskFaceHandles(selBox)) {
+          const fp = projectPoint(face.center, cam, width, height);
+          if (!fp.inFront) continue;
+          const d = Math.hypot(x - fp.x, y - fp.y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestFace = { kind: 'maskFace', boxId: selBox.id, face };
+          }
+        }
+        if (bestFace) return bestFace;
+      }
+    }
+
     const keys = state.track?.keyframes ?? [];
     const selKey = keys[state.selected];
 
@@ -1635,6 +1843,19 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
           return { kind: 'entity', entity: ent };
         }
       }
+    }
+
+    // 7. Mask Boxes (ray-AABB hit)
+    if (state.showMasks && state.maskSchedule?.boxes?.length && viewMode !== 'camera') {
+      const ray = screenRay(x, y, cam, width, height);
+      let bestBox = null;
+      for (const box of state.maskSchedule.boxes) {
+        const hit = intersectRayAABB(ray, box.min, [box.max[0] + 1, box.max[1] + 1, box.max[2] + 1]);
+        if (hit && (!bestBox || hit.t < bestBox.t)) {
+          bestBox = { kind: 'maskBox', boxId: box.id, hitPoint: hit.point, t: hit.t };
+        }
+      }
+      if (bestBox) return bestBox;
     }
 
     return null;
@@ -1989,6 +2210,47 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       canvas.setPointerCapture?.(event.pointerId);
       return;
     }
+    if (hit?.kind === 'maskFace') {
+      const box = state.maskSchedule?.boxes?.find(b => b.id === hit.boxId);
+      if (box) {
+        const before = callbacks.beginMaskEdit?.();
+        const cam = getActiveViewCamera();
+        const startRay = screenRay(pt.x, pt.y, cam, pt.width, pt.height);
+        const startParam = closestAxisParamToRay(hit.face.center, hit.face.normal, startRay);
+        pointerDrag = {
+          kind: 'maskFace',
+          boxId: box.id,
+          face: hit.face,
+          startBox: { min: [...box.min], max: [...box.max] },
+          startCam: cam,
+          startParam,
+          before,
+          startPt: pt,
+          lastPt: pt,
+        };
+        canvas.setPointerCapture?.(event.pointerId);
+        return;
+      }
+    }
+    if (transformMode === 'maskBox') {
+      const cam = getActiveViewCamera();
+      const ray = screenRay(pt.x, pt.y, cam, pt.width, pt.height);
+      const startBlock = raycastTerrainBlock(ray);
+      draftMaskBox = {
+        min: [...startBlock],
+        max: [startBlock[0], startBlock[1] + 7, startBlock[2]],
+      };
+      pointerDrag = {
+        kind: 'maskDraw',
+        startCam: cam,
+        startBlock,
+        startPt: pt,
+        lastPt: pt,
+      };
+      canvas.setPointerCapture?.(event.pointerId);
+      render();
+      return;
+    }
     if (hit?.kind === 'rotateRing') {
       startRotateModal(pt, hit.axis);
       pointerDrag = { kind: 'modalDrag' };
@@ -2031,6 +2293,25 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       callbacks.clickEntity?.(hit.entity, false);
       return;
     }
+    if (hit?.kind === 'maskBox') {
+      callbacks.selectMaskBox?.(hit.boxId, true);
+      const box = state.maskSchedule?.boxes?.find(b => b.id === hit.boxId);
+      if (box) {
+        pointerDrag = {
+          kind: 'maskBody',
+          boxId: box.id,
+          startBox: { min: [...box.min], max: [...box.max] },
+          startHit: [...hit.hitPoint],
+          startCam: getActiveViewCamera(),
+          startPt: pt,
+          lastPt: pt,
+          before: null,
+          moved: false,
+        };
+        canvas.setPointerCapture?.(event.pointerId);
+      }
+      return;
+    }
 
     activeHandleTarget = null;
     render();
@@ -2062,6 +2343,74 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       modal.lastPt = pt;
       modal.numInput = '';
       recomputeRotateFromPointer(pt);
+      return;
+    }
+
+    if (pointerDrag?.kind === 'maskDraw') {
+      const ray = screenRay(pt.x, pt.y, pointerDrag.startCam, pt.width, pt.height);
+      const [sx, sy, sz] = pointerDrag.startBlock;
+      const hitPt = intersectRayPlane(ray, [sx, sy, sz], [0, 1, 0]);
+      if (hitPt) {
+        const cx = Math.floor(hitPt[0]);
+        const cz = Math.floor(hitPt[2]);
+        draftMaskBox = {
+          min: [Math.min(sx, cx), sy, Math.min(sz, cz)],
+          max: [Math.max(sx, cx), sy + 7, Math.max(sz, cz)],
+        };
+        render();
+      }
+      return;
+    }
+
+    if (pointerDrag?.kind === 'maskFace') {
+      const ray = screenRay(pt.x, pt.y, pointerDrag.startCam, pt.width, pt.height);
+      const param = closestAxisParamToRay(pointerDrag.face.center, pointerDrag.face.normal, ray);
+      const step = Math.round(param - pointerDrag.startParam);
+      const axis = pointerDrag.face.axis;
+      const sign = pointerDrag.face.normal[axis];
+      const nextMin = [...pointerDrag.startBox.min];
+      const nextMax = [...pointerDrag.startBox.max];
+      if (pointerDrag.face.corner === 'min') {
+        nextMin[axis] = Math.min(nextMax[axis], pointerDrag.startBox.min[axis] + step * sign);
+      } else {
+        nextMax[axis] = Math.max(nextMin[axis], pointerDrag.startBox.max[axis] + step * sign);
+      }
+      callbacks.mutateMaskBoxLive?.(pointerDrag.boxId, { min: nextMin, max: nextMax });
+      return;
+    }
+
+    if (pointerDrag?.kind === 'maskBody') {
+      if (!pointerDrag.moved && Math.hypot(pt.x - pointerDrag.startPt.x, pt.y - pointerDrag.startPt.y) < 4) return;
+      if (!pointerDrag.moved) {
+        pointerDrag.moved = true;
+        pointerDrag.before = callbacks.beginMaskEdit?.();
+      }
+      const startRay = screenRay(pointerDrag.startPt.x, pointerDrag.startPt.y, pointerDrag.startCam, pt.width, pt.height);
+      const curRay = screenRay(pt.x, pt.y, pointerDrag.startCam, pt.width, pt.height);
+      let dx = 0, dy = 0, dz = 0;
+      if (pt.shiftKey) {
+        const s0 = closestAxisParamToRay(pointerDrag.startHit, [0, 1, 0], startRay);
+        const s1 = closestAxisParamToRay(pointerDrag.startHit, [0, 1, 0], curRay);
+        dy = Math.round(s1 - s0);
+      } else {
+        const p0 = intersectRayPlane(startRay, pointerDrag.startHit, [0, 1, 0]);
+        const p1 = intersectRayPlane(curRay, pointerDrag.startHit, [0, 1, 0]);
+        if (p0 && p1) {
+          dx = Math.round(p1[0] - p0[0]);
+          dz = Math.round(p1[2] - p0[2]);
+        }
+      }
+      const nextMin = [
+        pointerDrag.startBox.min[0] + dx,
+        pointerDrag.startBox.min[1] + dy,
+        pointerDrag.startBox.min[2] + dz,
+      ];
+      const nextMax = [
+        pointerDrag.startBox.max[0] + dx,
+        pointerDrag.startBox.max[1] + dy,
+        pointerDrag.startBox.max[2] + dz,
+      ];
+      callbacks.mutateMaskBoxLive?.(pointerDrag.boxId, { min: nextMin, max: nextMax });
       return;
     }
 
@@ -2114,7 +2463,7 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
       const nextHover = hitTest(pt);
       const changed = JSON.stringify(nextHover) !== JSON.stringify(hoverInfo);
       hoverInfo = nextHover;
-      canvas.style.cursor = nextHover ? 'pointer' : 'default';
+      canvas.style.cursor = nextHover ? 'pointer' : (transformMode === 'maskBox' ? 'crosshair' : 'default');
       if (changed) render();
     }
   });
@@ -2123,6 +2472,32 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     if (root && pointerId !== event.pointerId) return;
     pointerId = undefined;
     if (!pointerDrag) return;
+    if (pointerDrag.kind === 'maskDraw') {
+      const box = draftMaskBox;
+      draftMaskBox = null;
+      pointerDrag = null;
+      transformMode = 'move';
+      if (box) {
+        callbacks.addMaskBox?.(box.min, box.max);
+      }
+      notifyViewStateChange();
+      render();
+      return;
+    }
+    if (pointerDrag.kind === 'maskFace') {
+      const before = pointerDrag.before;
+      pointerDrag = null;
+      callbacks.finishMaskEdit?.(before, false, '已調整遮罩盒尺寸');
+      return;
+    }
+    if (pointerDrag.kind === 'maskBody') {
+      const { moved, before } = pointerDrag;
+      pointerDrag = null;
+      if (moved && before) {
+        callbacks.finishMaskEdit?.(before, false, '已移動遮罩盒');
+      }
+      return;
+    }
     if (pointerDrag.kind === 'modalDrag') {
       pointerDrag = null;
       confirmModal();
@@ -2223,6 +2598,15 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
 
     if (event.ctrlKey || event.metaKey || event.altKey) return;
 
+    if (event.key === 'Escape' && transformMode === 'maskBox') {
+      event.preventDefault();
+      draftMaskBox = null;
+      transformMode = 'move';
+      notifyViewStateChange();
+      render();
+      return;
+    }
+
     if (lower === 'g') { event.preventDefault(); startGrabModal(null, null); }
     else if (lower === 'r') { event.preventDefault(); startRotateModal(null); }
     else if (lower === 'z') { event.preventDefault(); cycleShadingMode(); }
@@ -2257,8 +2641,11 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     pointerId = undefined;
     const drag = pointerDrag;
     pointerDrag = null;
+    draftMaskBox = null;
     if (modal) cancelModal();
-    else if (drag?.lockedEdit && drag.before) callbacks.finish?.(drag.before, true);
+    else if ((drag?.kind === 'maskFace' || drag?.kind === 'maskBody') && drag.before) {
+      callbacks.finishMaskEdit?.(drag.before, true);
+    } else if (drag?.lockedEdit && drag.before) callbacks.finish?.(drag.before, true);
     flyKeys.clear();
   }
 
@@ -2336,8 +2723,9 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
     getRenderTimings: () => [...renderTimings],
     applyTerrainChanges,
     setTransformMode(mode) {
-      if (!['move', 'rotate'].includes(mode)) return;
+      if (!['move', 'rotate', 'maskBox'].includes(mode)) return;
       cancelModal(true);
+      draftMaskBox = null;
       transformMode = mode;
       activeHandleTarget = null;
       state.showGizmo = true;

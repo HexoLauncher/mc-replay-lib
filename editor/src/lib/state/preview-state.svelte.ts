@@ -9,7 +9,9 @@ export interface PreviewPollCallbacks {
 export class PreviewState {
   badge = $state({ kind: 'offline', text: 'Minecraft 未連線', title: 'Minecraft 預覽客戶端' });
   url = $state<string | null>(null);
+  online = $state(false);
   starting = $state(false);
+  quickModePending = $state(false);
   progress = $state<string | null>(null);
   hostHint = $state<string | null>(null);
   status = $state({
@@ -61,7 +63,9 @@ export class PreviewState {
     if (json.starting && !online) {
       const version = client.minecraft ?? json.minecraft ?? '';
       const progressText = json.progress?.trim() || '預覽客戶端啟動中…';
+      this.online = false;
       this.starting = true;
+      this.quickModePending = false;
       this.progress = json.progress ?? null;
       this.badge = {
         kind: 'busy',
@@ -77,6 +81,8 @@ export class PreviewState {
     this.starting = false;
     this.progress = null;
     if (json.unsupported) {
+      this.online = false;
+      this.quickModePending = false;
       this.badge = {
         kind: 'offline',
         text: `Minecraft ${json.minecraft ?? ''} 無預覽客戶端`,
@@ -90,6 +96,7 @@ export class PreviewState {
       this.#lastOnline = false;
       return;
     }
+    this.online = online;
     const version = client.minecraft ?? json.minecraft ?? '';
     const mode = client.backend === 'flashback'
       ? 'Flashback'
@@ -110,14 +117,17 @@ export class PreviewState {
       );
     }
     callbacks.onShaderStatus(online, client.shaders);
-    const indexing = Boolean(client.quick_mode_pending);
+    const indexing = Boolean(online && client.quick_mode_pending);
+    this.quickModePending = indexing;
     if (online !== this.#lastOnline || (this.#lastIndexing && !indexing)) callbacks.onInvalidate();
     this.#lastOnline = online;
     this.#lastIndexing = indexing;
   }
 
   applyPollError() {
+    this.online = false;
     this.starting = false;
+    this.quickModePending = false;
     this.progress = null;
     this.badge.kind = 'offline';
     this.badge.text = 'Minecraft 未連線';

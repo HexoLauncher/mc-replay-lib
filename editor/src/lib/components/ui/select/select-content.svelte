@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Select as SelectPrimitive } from 'bits-ui';
   import { cn } from '../../../utils.js';
-  import { getPortalTarget } from '../portal.js';
+  import { getEditorOptional } from '../portal.js';
 
   let {
     ref = $bindable(null),
@@ -11,7 +11,8 @@
     ...restProps
   }: SelectPrimitive.ContentProps = $props();
 
-  const portalTarget = $derived(getPortalTarget());
+  const editor = getEditorOptional();
+  const portalTarget = $derived(editor?.portalTarget);
 </script>
 
 <SelectPrimitive.Portal to={portalTarget} disabled={!portalTarget}>

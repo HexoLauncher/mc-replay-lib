@@ -17,6 +17,7 @@ export interface ViewportViewStateSnapshot {
 export class ViewportSettings {
   move = $state(false);
   rotate = $state(false);
+  maskBox = $state(false);
   camera = $state(false);
   ortho = $state(false);
   locked = $state(true);
@@ -28,6 +29,7 @@ export class ViewportSettings {
   showTerrain = $state(true);
   showEntities = $state(true);
   showGizmo = $state(true);
+  showMasks = $state(true);
   terrainInfo = $state('尚未載入地形');
   shaderInfo = $state('尚未連線到 Minecraft');
 
@@ -88,9 +90,14 @@ export class ViewportSettings {
     this.showGizmo = show;
   }
 
+  setShowMasks(show: boolean) {
+    this.showMasks = show;
+  }
+
   applyViewState(vs: ViewportViewStateSnapshot) {
     this.move = vs.transformMode === 'move';
     this.rotate = vs.transformMode === 'rotate';
+    this.maskBox = vs.transformMode === 'maskBox';
     this.camera = vs.viewMode === 'camera';
     this.ortho = vs.ortho;
     this.locked = vs.lockCameraToView;

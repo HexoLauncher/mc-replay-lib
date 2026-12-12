@@ -1,7 +1,7 @@
 <script lang="ts">
   import { DropdownMenu as DropdownMenuPrimitive } from 'bits-ui';
   import { cn } from '../../../utils.js';
-  import { getPortalTarget } from '../portal.js';
+  import { getEditorOptional } from '../portal.js';
 
   let {
     ref = $bindable(null),
@@ -12,7 +12,8 @@
     ...restProps
   }: DropdownMenuPrimitive.ContentProps = $props();
 
-  const portalTarget = $derived(getPortalTarget());
+  const editor = getEditorOptional();
+  const portalTarget = $derived(editor?.portalTarget);
 </script>
 
 <DropdownMenuPrimitive.Portal to={portalTarget} disabled={!portalTarget}>

@@ -140,7 +140,7 @@ export async function openReplayEditor(recordingPath: string) {
 
 ## 公開 API 與匯出型別
 
-`mc-replay-editor` 匯出 `ReplayEditor`、`createHttpBackend`、`defaultDemoTrack`，以及完整 TypeScript 型別（`ReplayEditorProps`、`EditorBackend`、`CameraTrack`、`CameraKeyframe`、`CameraPose`、`ReplaySummary`、`ReplayMarker`、`TrackExportFormat` 等）。
+`mc-replay-editor` 匯出 `ReplayEditor`、`createHttpBackend`、`defaultDemoTrack`，以及完整 TypeScript 型別（`ReplayEditorProps`、`EditorBackend`、`CameraTrack`、`CameraKeyframe`、`CameraPose`、`MaskMode`、`MaskBox`、`MaskSchedule`、`BridgeMaskRequest`、`BridgeMaskStatus`、`ExportRequest`、`ExportStatus`、`ReplaySummary`、`ReplayMarker`、`TrackExportFormat` 等）。
 
 ```ts
 export interface ReplayEditorProps {
@@ -155,13 +155,13 @@ export interface ReplayEditorProps {
 }
 ```
 
-- `backend`：與本地 Rust server 溝通的介面，可用 `createHttpBackend(baseUrl)` 建立；`demoTrack` 為可選方法，未實作或伺服器回傳 404（例如 `demo_root: None`）時自動改用套件內建的 `camera_free_12s.json`。
+- `backend`：與本地 Rust server 溝通的介面，可用 `createHttpBackend(baseUrl)` 建立；內含預覽遮罩與影片輸出代理方法（`getMask`、`setMask`、`reopenPreview`、`startExport`、`exportStatus`、`cancelExport`）。`demoTrack` 為可選方法，未實作或伺服器回傳 404（例如 `demo_root: None`）時自動改用套件內建的 `camera_free_12s.json`。另提供可選的 `pickSavePath?(suggestedPath: string): Promise<string | null>`，宿主（例如 Tauri 透過 `@tauri-apps/plugin-dialog`）覆寫後，「算繪動畫…」對話框的輸出路徑欄會顯示「瀏覽…」按鈕。
 - `recordingPath?`：掛載時自動呼叫後端開啟指定錄影檔；省略時沿用後端既有 session 摘要。
 - `storageKey?`：版面與視埠設定的 `localStorage` 前綴；省略時使用該實例記憶體設定。
 - `autofocus?`：預設為 `true`，掛載後以 `preventScroll: true` 聚焦編輯器根節點，使載入完成即可按 `Space` 等快捷鍵操作；多實例並排時設為 `false` 以免搶奪焦點。宿主焦點於外部控制項時仍不攔截快捷鍵。
 - `onStatus?`：編輯器狀態列訊息更新時通知宿主。
 - `onTrackChange?`：攝影機路徑在**提交變更、復原（undo）、重做（redo）或載入新路徑（setTrack）**後觸發，傳入深複製（`structuredClone`）後的 `CameraTrack` 快照，避免宿主修改污染編輯器內部狀態或受後續原地拖曳影響。拖曳關鍵影格或手把期間不會觸發，放開並提交後才觸發一次；取消拖曳或無實際變更時不觸發。
-- `onDirtyChange?`：當未存檔狀態改變時通知宿主（`true`／`false`）。由 `CameraDocument` 以提交 revision 比對目前狀態與最近一次存檔點：開啟錄影／載入完成、寫回錄影檔、下載新錄影檔或匯出攝影機路徑後歸零為 `false`（寫回與下載只在勾選「攝影機路徑」時才算存檔；歸零的是送出存檔當下的狀態，存檔期間的新編輯仍算未存檔）；`commit` 後變為 `true`，`undo`／`redo` 回到存檔點對應的 revision 時會自動變回 `false`。
+- `onDirtyChange?`：當未存檔狀態改變時通知宿主（`true`／`false`）。由 `CameraDocument` 與 `MaskDocument` 共同以提交 stateId 比對目前狀態與最近一次存檔點：開啟錄影／載入完成、寫回錄影檔、下載新錄影檔、匯出攝影機路徑或啟動影片輸出（自動寫回路徑與遮罩）後歸零為 `false`；`commit` 後變為 `true`，`undo`／`redo` 回到存檔點對應狀態時會自動變回 `false`。
 - `onClose?`：保留給宿主關閉視窗的回呼介面。
 
 ## 樣式匯入與主題覆寫（`--mcr-*`）

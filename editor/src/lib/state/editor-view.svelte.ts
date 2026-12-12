@@ -18,7 +18,9 @@ import type { CameraTrack, Quaternion, Vec3 } from '../types.js';
 import { CameraDocument } from './camera-document.svelte.js';
 import { clock } from './clock.js';
 import { CurveView } from './curve-view.svelte.js';
+import { ExportState } from './export-state.svelte.js';
 import { FollowSettings } from './follow-settings.svelte.js';
+import { MaskDocument } from './mask-document.svelte.js';
 import { Playback } from './playback.svelte.js';
 import { PreviewState } from './preview-state.svelte.js';
 import type { createRecordingActions } from './recording-actions.js';
@@ -76,6 +78,8 @@ export type RecordingActions = ReturnType<typeof createRecordingActions>;
 
 export class EditorView {
   readonly cameraDocument: CameraDocument;
+  readonly maskDocument: MaskDocument;
+  readonly exportState = new ExportState();
   readonly playback: Playback;
   readonly curveView = new CurveView();
   readonly replayData = new ReplayData();
@@ -85,6 +89,7 @@ export class EditorView {
 
   status = $state('準備就緒');
   snap = $state(true);
+  selectionKind = $state<'keyframe' | 'mask'>('keyframe');
   exportFormat = $state<'free_camera' | 'replaymod_timelines' | 'replaymod_markers' | 'flashback_editor'>('free_camera');
   panel = $state({
     tab: 'viewKeyPane',
@@ -99,6 +104,7 @@ export class EditorView {
     rename: '',
     writeTrack: true,
     writeMarkers: true,
+    writeMask: true,
   });
   pathDialogOpen = $state(false);
   archiveDialogOpen = $state(false);
@@ -124,6 +130,15 @@ export class EditorView {
 
   #runtime: EditorRuntime | null = null;
   #videoObjectUrl: string | null = null;
+  #onDirtyChange?: (dirty: boolean) => void;
+  #lastNotifiedDirty = false;
+  #undoKinds = $state.raw<('track' | 'mask')[]>([]);
+  #redoKinds = $state.raw<('track' | 'mask')[]>([]);
+
+  readonly currentReplayMs = $derived.by(() => {
+    this.cameraDocument.revision;
+    return sampleTrack(this.cameraDocument.track, this.playback.playhead)?.replay_ms ?? 0;
+  });
 
   readonly replayDuration = $derived.by(() => {
     this.cameraDocument.revision;
@@ -151,9 +166,10 @@ export class EditorView {
 
   readonly availability = $derived.by(() => {
     this.cameraDocument.revision;
+    this.maskDocument.revision;
     return {
-      undo: this.cameraDocument.canUndo,
-      redo: this.cameraDocument.canRedo,
+      undo: this.cameraDocument.canUndo || this.maskDocument.canUndo,
+      redo: this.cameraDocument.canRedo || this.maskDocument.canRedo,
       deleteKey: this.cameraDocument.track.keyframes.length > 1,
       archive: this.replayData.backendOnline && Boolean(this.replayData.summary),
       markersToTrack: this.replayData.markers.length > 0,
@@ -221,13 +237,38 @@ export class EditorView {
     onTrackChange?: (track: CameraTrack) => void,
     onDirtyChange?: (dirty: boolean) => void,
   ) {
-    this.cameraDocument = new CameraDocument(onTrackChange, onDirtyChange);
+    this.#onDirtyChange = onDirtyChange;
+    const recordHistory = (kind: 'track' | 'mask') => (event: 'push' | 'clear') => {
+      if (event === 'push') {
+        this.#undoKinds = [...this.#undoKinds.slice(-199), kind];
+        this.#redoKinds = [];
+      } else {
+        this.#undoKinds = this.#undoKinds.filter(k => k !== kind);
+        this.#redoKinds = this.#redoKinds.filter(k => k !== kind);
+      }
+    };
+    this.cameraDocument = new CameraDocument(
+      onTrackChange,
+      () => this.#notifyDirty(),
+      recordHistory('track'),
+    );
+    this.maskDocument = new MaskDocument(
+      () => this.#notifyDirty(),
+      recordHistory('mask'),
+    );
     this.playback = new Playback(() => this.cameraDocument.duration);
     this.follow = new FollowSettings(this.cameraDocument, this.replayData);
   }
 
+  #notifyDirty() {
+    const next = this.dirty;
+    if (next === this.#lastNotifiedDirty) return;
+    this.#lastNotifiedDirty = next;
+    this.#onDirtyChange?.(next);
+  }
+
   get dirty() {
-    return this.cameraDocument.dirty;
+    return this.cameraDocument.dirty || this.maskDocument.dirty;
   }
 
   id(name: string) {
@@ -427,15 +468,146 @@ export class EditorView {
   // ---------- Keyframe & Document Editing ----------
 
   undo() {
-    if (!this.cameraDocument.undo()) return;
-    this.panel.videoStale = true;
-    this.#status('已復原');
+    const kind = this.#undoKinds.at(-1);
+    if (kind === 'mask') {
+      this.#undoKinds = this.#undoKinds.slice(0, -1);
+      if (this.maskDocument.undo()) {
+        this.#redoKinds = [...this.#redoKinds, 'mask'];
+        this.#status('已復原遮罩變更');
+        return;
+      }
+    } else if (kind === 'track') {
+      this.#undoKinds = this.#undoKinds.slice(0, -1);
+      if (this.cameraDocument.undo()) {
+        this.#redoKinds = [...this.#redoKinds, 'track'];
+        this.panel.videoStale = true;
+        this.#status('已復原');
+        return;
+      }
+    }
+    if (this.cameraDocument.undo()) {
+      this.panel.videoStale = true;
+      this.#status('已復原');
+    } else if (this.maskDocument.undo()) {
+      this.#status('已復原遮罩變更');
+    }
   }
 
   redo() {
-    if (!this.cameraDocument.redo()) return;
-    this.panel.videoStale = true;
-    this.#status('已重做');
+    const kind = this.#redoKinds.at(-1);
+    if (kind === 'mask') {
+      this.#redoKinds = this.#redoKinds.slice(0, -1);
+      if (this.maskDocument.redo()) {
+        this.#undoKinds = [...this.#undoKinds, 'mask'];
+        this.#status('已重做遮罩變更');
+        return;
+      }
+    } else if (kind === 'track') {
+      this.#redoKinds = this.#redoKinds.slice(0, -1);
+      if (this.cameraDocument.redo()) {
+        this.#undoKinds = [...this.#undoKinds, 'track'];
+        this.panel.videoStale = true;
+        this.#status('已重做');
+        return;
+      }
+    }
+    if (this.cameraDocument.redo()) {
+      this.panel.videoStale = true;
+      this.#status('已重做');
+    } else if (this.maskDocument.redo()) {
+      this.#status('已重做遮罩變更');
+    }
+  }
+
+  selectMaskBox(id: string | null, openTab = false) {
+    this.maskDocument.select(id);
+    if (id !== null) {
+      this.selectionKind = 'mask';
+      if (openTab) this.selectPropertyTab('viewMaskPane');
+    } else if (this.selectionKind === 'mask') {
+      this.selectionKind = 'keyframe';
+    }
+  }
+
+  addMaskBoxNearCamera() {
+    const sample = sampleTrack(this.cameraDocument.track, this.playback.playhead);
+    const pos = sample?.pose?.position ?? [0, 64, 0];
+    const cx = Math.floor(pos[0]);
+    const cy = Math.floor(pos[1]) - 2;
+    const cz = Math.floor(pos[2]);
+    const box = this.maskDocument.addBox({
+      min: [cx - 4, cy, cz - 4],
+      max: [cx + 4, cy + 7, cz + 4],
+    });
+    this.selectionKind = 'mask';
+    this.selectPropertyTab('viewMaskPane');
+    this.#status(`已新增遮罩盒：${box.name}`);
+    return box;
+  }
+
+  deleteSelectedMaskBox() {
+    const id = this.maskDocument.selectedId;
+    if (!id) return false;
+    const name = this.maskDocument.selectedBox?.name ?? '遮罩盒';
+    if (!this.maskDocument.deleteBox(id)) return false;
+    if (!this.maskDocument.selectedId) this.selectionKind = 'keyframe';
+    this.#status(`已刪除遮罩盒：${name}`);
+    return true;
+  }
+
+  deleteActiveSelection() {
+    if (this.selectionKind === 'mask' && this.maskDocument.selectedId) {
+      this.deleteSelectedMaskBox();
+      return;
+    }
+    this.deleteSelectedKeys();
+  }
+
+  openRenderDialog() {
+    if (!this.replayData.backendOnline || !this.replayData.summary) {
+      this.#status('請先開啟錄影檔後再輸出影片');
+      return;
+    }
+    this.exportState.openDialog(
+      this.replayData.summary.path,
+      this.cameraDocument.track,
+      this.cameraDocument.duration,
+      this.archive.trimStart,
+      this.archive.trimEnd,
+    );
+  }
+
+  async startExport() {
+    if (!this.#runtime) return;
+    const savedTrackId = this.cameraDocument.stateId;
+    const savedMaskId = this.maskDocument.stateId;
+    await this.exportState.start({
+      backend: this.#runtime.backend,
+      signal: this.#runtime.signal,
+      track: this.cameraDocument.track,
+      markers: this.replayData.markers,
+      maskSchedule: this.maskDocument.schedule,
+      trackDurationMs: this.cameraDocument.duration,
+      trimStartSec: this.archive.trimStart,
+      trimEndSec: this.archive.trimEnd,
+      previewQuickModePending: this.preview.quickModePending,
+      onSaved: () => {
+        this.cameraDocument.markSaved(savedTrackId);
+        this.maskDocument.markSaved(savedMaskId);
+      },
+      onStatus: msg => this.#status(msg),
+      onQuickIndexing: () => {
+        this.preview.pollNow();
+      },
+      onFinished: () => {
+        this.requestPreviewRefresh();
+      },
+    });
+  }
+
+  async cancelExport() {
+    if (!this.#runtime) return;
+    await this.exportState.cancel(this.#runtime.backend, this.#runtime.signal, msg => this.#status(msg));
   }
 
   insertKeyAtPlayhead() {
@@ -712,8 +884,9 @@ export class EditorView {
     this.#runtime?.viewport.alignActiveCameraToView();
   }
 
-  setViewportTransformMode(mode: 'move' | 'rotate') {
+  setViewportTransformMode(mode: 'move' | 'rotate' | 'maskBox') {
     if (mode === 'rotate') this.viewport.setShowGizmo(true);
+    if (mode === 'maskBox') this.viewport.setShowMasks(true);
     this.#runtime?.viewport.setTransformMode(mode);
   }
 
@@ -743,6 +916,19 @@ export class EditorView {
 
   setShowGizmo(show: boolean) {
     this.viewport.setShowGizmo(show);
+  }
+
+  setShowMasks(show: boolean) {
+    this.viewport.setShowMasks(show);
+  }
+
+  get canPickSavePath() {
+    return Boolean(this.#runtime?.backend.pickSavePath);
+  }
+
+  async pickExportPath() {
+    if (!this.#runtime) return;
+    await this.exportState.pickPath(this.#runtime.backend);
   }
 
   frameViewportPath() {

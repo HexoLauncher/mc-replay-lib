@@ -2,7 +2,7 @@
   import { Dialog as DialogPrimitive } from 'bits-ui';
   import type { Snippet } from 'svelte';
   import { cn } from '../../../utils.js';
-  import { getPortalTarget } from '../portal.js';
+  import { getEditorOptional } from '../portal.js';
 
   let {
     ref = $bindable(null),
@@ -13,7 +13,8 @@
     ...restProps
   }: DialogPrimitive.ContentProps & { children?: Snippet } = $props();
 
-  const portalTarget = $derived(getPortalTarget());
+  const editor = getEditorOptional();
+  const portalTarget = $derived(editor?.portalTarget);
 </script>
 
 <DialogPrimitive.Portal to={portalTarget} disabled={!portalTarget}>

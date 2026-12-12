@@ -1,5 +1,6 @@
 <script lang="ts">
   import Box from '@lucide/svelte/icons/box';
+  import BoxSelect from '@lucide/svelte/icons/box-select';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Contrast from '@lucide/svelte/icons/contrast';
   import Crosshair from '@lucide/svelte/icons/crosshair';
@@ -7,6 +8,7 @@
   import Layers from '@lucide/svelte/icons/layers';
   import Move from '@lucide/svelte/icons/move';
   import Navigation from '@lucide/svelte/icons/navigation';
+  import Plus from '@lucide/svelte/icons/plus';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Video from '@lucide/svelte/icons/video';
@@ -79,6 +81,23 @@
       </DropdownMenuContent>
     </DropdownMenu>
 
+    <DropdownMenu>
+      <DropdownMenuTrigger data-control="vpAddMenu" class="mcr:h-6 mcr:px-2 mcr:text-xs">
+        <Plus class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
+        <span>新增</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem data-control="addMaskBoxDraw" onSelect={() => editor.setViewportTransformMode('maskBox')}>
+          <BoxSelect class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
+          <span>繪製遮罩盒（在地形上拖曳）</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem data-control="addMaskBoxQuick" onSelect={() => editor.addMaskBoxNearCamera()}>
+          <Plus class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
+          <span>於鏡頭旁新增遮罩盒</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+
     <Tip text="在鏡頭視角下環繞／平移／飛行時直接移動攝影機（Lock Camera to View）">
       {#snippet children(props)}
         <div {...props} class="mcr:inline-flex mcr:items-center mcr:gap-1.5 mcr:px-1.5">
@@ -127,6 +146,15 @@
             onCheckedChange={checked => editor.setShowGizmo(Boolean(checked))}
           />
           <Label for={editor.id('showGizmo')} class="mcr:cursor-pointer mcr:text-xs mcr:text-foreground">變形控制柄</Label>
+        </div>
+        <div class="mcr:flex mcr:items-center mcr:gap-2">
+          <Checkbox
+            id={editor.id('showMasks')}
+            data-control="showMasks"
+            checked={editor.viewport.showMasks}
+            onCheckedChange={checked => editor.setShowMasks(Boolean(checked))}
+          />
+          <Label for={editor.id('showMasks')} class="mcr:cursor-pointer mcr:text-xs mcr:text-foreground">方塊遮罩盒</Label>
         </div>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -181,8 +209,7 @@
       </Tip>
       <DropdownMenuContent
         align="end"
-        forceMount
-        class={`mcr:flex mcr:w-[272px] mcr:flex-col mcr:gap-2.5 mcr:p-3 ${shadingPopOpen ? '' : 'mcr:hidden'}`}
+        class="mcr:flex mcr:w-[272px] mcr:flex-col mcr:gap-2.5 mcr:p-3"
       >
         <div class="mcr:text-[11px] mcr:font-semibold mcr:tracking-wide mcr:text-muted-foreground">視野</div>
         <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
@@ -232,6 +259,9 @@
         </div>
       </DropdownMenuContent>
     </DropdownMenu>
+    {#if !shadingPopOpen}
+      <span hidden data-control="terrainInfo">{editor.viewport.terrainInfo}</span>
+    {/if}
   </div>
 
   <div class="area-body viewport-wrap canvas-wrap mcr:relative mcr:min-h-0 mcr:flex-1 mcr:overflow-hidden">
@@ -270,6 +300,21 @@
             onclick={() => editor.setViewportTransformMode('rotate')}
           >
             <RotateCw class="mcr:h-3.5 mcr:w-3.5" />
+          </Button>
+        {/snippet}
+      </Tip>
+      <Tip text="新增遮罩盒：在 3D 地形上拖曳繪製區域" side="right">
+        {#snippet children(props)}
+          <Button
+            {...props}
+            data-control="vpMaskBoxTool"
+            variant={editor.viewport.maskBox ? 'primary' : 'ghost'}
+            size="icon"
+            aria-label="繪製遮罩盒工具"
+            class={editor.viewport.maskBox ? 'active-mode mcr:h-7 mcr:w-7' : 'mcr:h-7 mcr:w-7'}
+            onclick={() => editor.setViewportTransformMode(editor.viewport.maskBox ? 'move' : 'maskBox')}
+          >
+            <BoxSelect class="mcr:h-3.5 mcr:w-3.5" />
           </Button>
         {/snippet}
       </Tip>

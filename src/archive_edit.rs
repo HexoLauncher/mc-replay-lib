@@ -13,13 +13,86 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::free_camera::FreeCameraTrack;
 use crate::timeline_io::{
-    ReplayModTimelines, serialize_replay_mod_markers,
+    ReplayModTimelines, merge_flashback_editor_state, serialize_replay_mod_markers,
     update_flashback_metadata_markers,
 };
 use crate::{
     Marker, ReplayArchive, ReplayError, ReplayFormat, Result, decode_json_text,
     escape_json_to_ascii, read_optional_entry,
 };
+
+pub const MASK_ARCHIVE_ENTRY: &str = "mcreplay/mask.json";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskMode {
+    #[default]
+    Off,
+    Blacklist,
+    Whitelist,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaskBox {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+    #[serde(default)]
+    pub from_ms: Option<u64>,
+    #[serde(default)]
+    pub to_ms: Option<u64>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl MaskBox {
+    pub fn normalized(&self) -> Self {
+        let mut min = self.min;
+        let mut max = self.max;
+        for i in 0..3 {
+            if min[i] > max[i] {
+                std::mem::swap(&mut min[i], &mut max[i]);
+            }
+        }
+        let (from_ms, to_ms) = match (self.from_ms, self.to_ms) {
+            (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
+            other => other,
+        };
+        Self {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            min,
+            max,
+            from_ms,
+            to_ms,
+            enabled: self.enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaskSchedule {
+    #[serde(default)]
+    pub mode: MaskMode,
+    #[serde(default)]
+    pub boxes: Vec<MaskBox>,
+}
+
+impl MaskSchedule {
+    pub fn normalized(&self) -> Self {
+        Self {
+            mode: self.mode,
+            boxes: self.boxes.iter().map(MaskBox::normalized).collect(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ArchiveEdits {
@@ -35,6 +108,9 @@ pub struct ArchiveEdits {
     /// Optional display name update (`customServerName` in ReplayMod, `name` in Flashback).
     #[serde(default)]
     pub rename: Option<String>,
+    /// Save block mask schedule (`mcreplay/mask.json`) when `Some`.
+    #[serde(default)]
+    pub mask: Option<MaskSchedule>,
 }
 
 /// Applies `edits` to `source` and writes the resulting archive (or directory) to `target`.
@@ -135,6 +211,14 @@ fn save_replay_mod(
         replacements.insert("timelines.json".to_owned(), rm_timelines.to_pretty_json()?);
     }
 
+    if let Some(mask) = &edits.mask {
+        let normalized = mask.normalized();
+        replacements.insert(
+            MASK_ARCHIVE_ENTRY.to_owned(),
+            serde_json::to_vec_pretty(&normalized)?,
+        );
+    }
+
     let meta_json = serde_json::to_string_pretty(&meta_val)?;
     replacements.insert(
         "metaData.json".to_owned(),
@@ -231,13 +315,53 @@ fn save_flashback(
     }
 
     if let Some(track) = &edits.camera_track {
-        // Flashback reads its camera path from `<flashback>/editor_states/<uuid>.json`,
-        // not from the archive (`EditorSession::save_to_path` writes that file). Older
-        // versions of this editor put an unused copy here; drop it.
+        // Legacy root-level copy is no longer used; drop it.
         removals.insert("editor_state.json".to_owned());
         replacements.insert(
             "camera_track.json".to_owned(),
             serde_json::to_vec_pretty(track)?,
+        );
+        // Always write a native Flashback EditorState inside the archive at
+        // `editor_states/<uuid>.json` so Flashback / mc-replay-bridge can export
+        // recordings stored outside a Flashback `replays/` folder as well.
+        let uuid: String = meta_val["uuid"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect();
+        if !uuid.is_empty() {
+            let entry_name = format!("editor_states/{uuid}.json");
+            let existing = read_optional_entry(source, &entry_name, 8 * 1024 * 1024)?
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .or_else(|| {
+                    let replays = source.parent()?;
+                    if !replays.file_name()?.to_str()?.eq_ignore_ascii_case("replays") {
+                        return None;
+                    }
+                    let ext_path = replays.parent()?.join("editor_states").join(format!("{uuid}.json"));
+                    fs::read(ext_path)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                });
+            let replay_path_str = target
+                .to_string_lossy()
+                .replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
+            let merged = merge_flashback_editor_state(
+                existing.as_ref(),
+                track,
+                "Scene 1",
+                Some(&replay_path_str),
+            );
+            replacements.insert(entry_name, serde_json::to_vec_pretty(&merged)?);
+        }
+    }
+
+    if let Some(mask) = &edits.mask {
+        let normalized = mask.normalized();
+        replacements.insert(
+            MASK_ARCHIVE_ENTRY.to_owned(),
+            serde_json::to_vec_pretty(&normalized)?,
         );
     }
 
@@ -414,10 +538,17 @@ fn write_archive_or_dir(
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-    if target.exists() {
-        fs::remove_file(target)?;
+    let swap = (|| -> Result<()> {
+        if target.exists() {
+            fs::remove_file(target)?;
+        }
+        fs::rename(&tmp_path, target)?;
+        Ok(())
+    })();
+    if let Err(err) = swap {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
     }
-    fs::rename(&tmp_path, target)?;
     Ok(())
 }
 
@@ -647,6 +778,7 @@ mod tests {
                 camera_track: Some(track),
                 trim_range_ms: Some((1000, 3000)),
                 rename: Some("Edited Clip".into()),
+                mask: None,
             },
         )
         .unwrap();
@@ -709,6 +841,7 @@ mod tests {
                 camera_track: None,
                 trim_range_ms: Some((50, 150)), // ticks 1..3 (duration 2 ticks = 100ms)
                 rename: Some("Trimmed FB".into()),
+                mask: None,
             },
         )
         .unwrap();
@@ -758,6 +891,7 @@ mod tests {
                 camera_track: None,
                 trim_range_ms: None,
                 rename: Some("新的世界2".into()),
+                mask: None,
             },
         )
         .unwrap();
@@ -780,5 +914,322 @@ mod tests {
         assert_eq!(meta.server_name.as_deref(), Some("新的世界"));
         assert_eq!(reopened.markers().len(), 1);
         assert_eq!(reopened.markers()[0].name.as_deref(), Some("起點😀"));
+    }
+
+    #[test]
+    fn mask_schedule_roundtrips_across_mcpr_flashback_zip_and_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_mask = MaskSchedule {
+            mode: MaskMode::Blacklist,
+            boxes: vec![
+                MaskBox {
+                    id: "b1".into(),
+                    name: "House".into(),
+                    min: [10, 80, -5],
+                    max: [-2, 64, 12], // intentionally inverted to verify normalization
+                    from_ms: Some(4000),
+                    to_ms: Some(1500), // intentionally inverted
+                    enabled: true,
+                },
+                MaskBox {
+                    id: "b2".into(),
+                    name: "Open ended".into(),
+                    min: [0, 60, 0],
+                    max: [5, 70, 5],
+                    from_ms: None,
+                    to_ms: None,
+                    enabled: false,
+                },
+            ],
+        };
+        let expected = sample_mask.normalized();
+        assert_eq!(expected.boxes[0].min, [-2, 64, -5]);
+        assert_eq!(expected.boxes[0].max, [10, 80, 12]);
+        assert_eq!(expected.boxes[0].from_ms, Some(1500));
+        assert_eq!(expected.boxes[0].to_ms, Some(4000));
+
+        // 1. Replay Mod .mcpr
+        let mcpr_src = dir.path().join("in.mcpr");
+        let mcpr_dst = dir.path().join("out.mcpr");
+        {
+            let mut zip = ZipWriter::new(File::create(&mcpr_src).unwrap());
+            let opts = SimpleFileOptions::default();
+            zip.start_file("metaData.json", opts).unwrap();
+            zip.write_all(
+                br#"{"fileFormat":"MCPR","fileFormatVersion":14,"protocol":763,"duration":5000,"mcversion":"1.20.1"}"#,
+            )
+            .unwrap();
+            zip.start_file("recording.tmcpr", opts).unwrap();
+            zip.finish().unwrap();
+        }
+        save_replay_edits(
+            &mcpr_src,
+            &mcpr_dst,
+            &ArchiveEdits {
+                mask: Some(sample_mask.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let reopened_mcpr = ReplayArchive::open(&mcpr_dst).unwrap();
+        assert_eq!(reopened_mcpr.mask_schedule(), Some(expected.clone()));
+
+        // 2. Flashback directory (in-place update)
+        let fb_dir = dir.path().join("fb_dir");
+        fs::create_dir_all(&fb_dir).unwrap();
+        fs::write(
+            fb_dir.join("metadata.json"),
+            br#"{"uuid":"00000000-0000-0000-0000-000000000002","name":"fb-dir","total_ticks":4,"chunks":{}}"#,
+        )
+        .unwrap();
+        save_replay_edits(
+            &fb_dir,
+            &fb_dir,
+            &ArchiveEdits {
+                mask: Some(sample_mask.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(fb_dir.join("mcreplay").join("mask.json").is_file());
+        let reopened_dir = ReplayArchive::open(&fb_dir).unwrap();
+        assert_eq!(reopened_dir.mask_schedule(), Some(expected.clone()));
+
+        // 3. Flashback .zip
+        let fb_zip = dir.path().join("fb.zip");
+        save_replay_edits(
+            &fb_dir,
+            &fb_zip,
+            &ArchiveEdits {
+                mask: Some(sample_mask),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let reopened_zip = ReplayArchive::open(&fb_zip).unwrap();
+        assert_eq!(reopened_zip.mask_schedule(), Some(expected));
+    }
+
+    #[test]
+    fn invalid_mask_json_is_ignored_without_failing_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let fb_dir = dir.path().join("fb_bad_mask");
+        fs::create_dir_all(fb_dir.join("mcreplay")).unwrap();
+        fs::write(
+            fb_dir.join("metadata.json"),
+            br#"{"uuid":"00000000-0000-0000-0000-000000000003","name":"fb-bad","total_ticks":4,"chunks":{}}"#,
+        )
+        .unwrap();
+        fs::write(fb_dir.join("mcreplay").join("mask.json"), b"{not valid json").unwrap();
+
+        let archive = ReplayArchive::open(&fb_dir).expect("open must not fail on invalid mask");
+        assert_eq!(archive.mask_schedule(), None);
+
+        // Unknown mode enum value also returns None rather than failing open
+        fs::write(
+            fb_dir.join("mcreplay").join("mask.json"),
+            br#"{"mode":"bogus_mode","boxes":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(archive.mask_schedule(), None);
+    }
+
+    #[test]
+    fn flashback_save_writes_native_editor_state_inside_archive_fresh_merged_and_in_replays_dir() {
+        use crate::editor_api::EditorSession;
+        use crate::free_camera::{FreeCameraKeyframe, FreeCameraPose};
+
+        let sample_track = |x_end: f64| FreeCameraTrack {
+            keyframes: vec![
+                FreeCameraKeyframe {
+                    output_ms: 0,
+                    replay_ms: 1000.0,
+                    pose: FreeCameraPose {
+                        position: [0.0, 75.0, 0.0],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        fov_deg: 70.0,
+                    },
+                    output_out_ms: None,
+                    output_in_ms: None,
+                    position_out: None,
+                    position_in: None,
+                    rotation_out: None,
+                    rotation_in: None,
+                    fov_out: None,
+                    fov_in: None,
+                    replay_out_ms: None,
+                    replay_in_ms: None,
+                },
+                FreeCameraKeyframe {
+                    output_ms: 4000,
+                    replay_ms: 5000.0,
+                    pose: FreeCameraPose {
+                        position: [x_end, 78.0, -10.0],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        fov_deg: 65.0,
+                    },
+                    output_out_ms: None,
+                    output_in_ms: None,
+                    position_out: None,
+                    position_in: None,
+                    rotation_out: None,
+                    rotation_in: None,
+                    fov_out: None,
+                    fov_in: None,
+                    replay_out_ms: None,
+                    replay_in_ms: None,
+                },
+            ],
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        let entry_name = format!("editor_states/{uuid}.json");
+
+        // Case 1: Standalone Flashback .zip outside a `replays/` folder, NO native editor state yet
+        let standalone_zip = dir.path().join("standalone.zip");
+        {
+            let mut zip = ZipWriter::new(File::create(&standalone_zip).unwrap());
+            let opts = SimpleFileOptions::default();
+            zip.start_file("metadata.json", opts).unwrap();
+            zip.write_all(
+                format!(r#"{{"uuid":"{uuid}","name":"standalone","total_ticks":200,"chunks":{{}}}}"#)
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        save_replay_edits(
+            &standalone_zip,
+            &standalone_zip,
+            &ArchiveEdits {
+                camera_track: Some(sample_track(12.0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let state_bytes = read_optional_entry(&standalone_zip, &entry_name, 8 * 1024 * 1024)
+            .unwrap()
+            .expect("editor_states/<uuid>.json must be written into standalone archive");
+        let state_val: Value = serde_json::from_slice(&state_bytes).unwrap();
+        let tracks = state_val["scenes"][0]["keyframeTracks"].as_array().unwrap();
+        assert!(!tracks.is_empty(), "native editor state must contain camera keyframe tracks");
+
+        // Case 2: Existing `editor_states/<uuid>.json` inside archive is merged, preserving other fields
+        let merge_zip = dir.path().join("merge_src.zip");
+        {
+            let mut zip = ZipWriter::new(File::create(&merge_zip).unwrap());
+            let opts = SimpleFileOptions::default();
+            zip.start_file("metadata.json", opts).unwrap();
+            zip.write_all(
+                format!(r#"{{"uuid":"{uuid}","name":"merge","total_ticks":200,"chunks":{{}}}}"#)
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.start_file(&entry_name, opts).unwrap();
+            zip.write_all(
+                br#"{"sceneIndex":0,"customSetting":42,"scenes":[{"name":"My Scene","exportStartTicks":20,"exportEndTicks":100,"keyframeTracks":[]}]}"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        save_replay_edits(
+            &merge_zip,
+            &merge_zip,
+            &ArchiveEdits {
+                camera_track: Some(sample_track(25.0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let merged_bytes = read_optional_entry(&merge_zip, &entry_name, 8 * 1024 * 1024)
+            .unwrap()
+            .unwrap();
+        let merged_val: Value = serde_json::from_slice(&merged_bytes).unwrap();
+        assert_eq!(merged_val["customSetting"], 42);
+        assert_eq!(merged_val["scenes"][0]["name"], "My Scene");
+        assert!(
+            !merged_val["scenes"][0]["keyframeTracks"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        // Case 3: Recording inside a Flashback `replays/` folder keeps external editor_states/<uuid>.json too
+        let fb_root = dir.path().join("flashback");
+        let replays_dir = fb_root.join("replays");
+        fs::create_dir_all(&replays_dir).unwrap();
+        let in_replays_zip = replays_dir.join("clip.zip");
+        fs::copy(&standalone_zip, &in_replays_zip).unwrap();
+
+        let session = EditorSession::open(&in_replays_zip).unwrap();
+        let (outcome, _) = session
+            .save_to_path_shared(
+                None,
+                &ArchiveEdits {
+                    camera_track: Some(sample_track(30.0)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let ext_path = outcome
+            .flashback_editor_state
+            .expect("recording in replays/ must still write external editor_states/<uuid>.json");
+        assert_eq!(ext_path, fb_root.join("editor_states").join(format!("{uuid}.json")));
+        assert!(ext_path.is_file());
+        assert!(
+            read_optional_entry(&in_replays_zip, &entry_name, 8 * 1024 * 1024)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_overwrite_of_locked_zip_cleans_up_temp_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mcpr = dir.path().join("locked.mcpr");
+        {
+            let mut zip = ZipWriter::new(File::create(&mcpr).unwrap());
+            let opts = SimpleFileOptions::default();
+            zip.start_file("metaData.json", opts).unwrap();
+            zip.write_all(
+                br#"{"fileFormat":"MCPR","fileFormatVersion":14,"protocol":763,"duration":5000,"mcversion":"1.20.1"}"#,
+            )
+            .unwrap();
+            zip.start_file("recording.tmcpr", opts).unwrap();
+            zip.finish().unwrap();
+        }
+        // Hold a handle with FILE_SHARE_READ (blocks delete/rename while still allowing read)
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&mcpr)
+            .unwrap();
+
+        let err = save_replay_edits(
+            &mcpr,
+            &mcpr,
+            &ArchiveEdits {
+                rename: Some("Will Fail".into()),
+                ..Default::default()
+            },
+        )
+        .expect_err("overwriting locked file must fail");
+        assert!(matches!(err, ReplayError::Io(_)));
+
+        // No `.tmp` sibling should be left behind!
+        let leftover_tmps: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmps.is_empty(),
+            "temp archive must be cleaned up on failure, found: {leftover_tmps:?}"
+        );
     }
 }

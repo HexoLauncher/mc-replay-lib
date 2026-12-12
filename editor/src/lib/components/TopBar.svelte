@@ -98,6 +98,20 @@
       </DropdownMenuContent>
     </DropdownMenu>
 
+    <DropdownMenu>
+      <DropdownMenuTrigger role="menuitem">算繪</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem
+          data-control="renderAnimation"
+          disabled={!editor.availability.archive}
+          onSelect={() => editor.openRenderDialog()}
+        >
+          <span>算繪動畫…</span>
+          <Kbd>MP4</Kbd>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+
     <DropdownMenu bind:open={exportOpen}>
       <DropdownMenuTrigger role="menuitem">匯出</DropdownMenuTrigger>
       <DropdownMenuContent class="mcr:flex mcr:min-w-[260px] mcr:flex-col mcr:gap-2 mcr:p-2.5">

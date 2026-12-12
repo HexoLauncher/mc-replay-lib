@@ -15,6 +15,7 @@
   import StatusBar from './StatusBar.svelte';
   import OpenPathDialog from './OpenPathDialog.svelte';
   import ArchiveDialog from './ArchiveDialog.svelte';
+  import RenderDialog from './RenderDialog.svelte';
   import SplitHandle from './SplitHandle.svelte';
 
   let { backend, recordingPath, storageKey, autofocus = true, previewHint = null, onStatus, onTrackChange, onDirtyChange }: ReplayEditorProps = $props();
@@ -59,6 +60,7 @@
     </div>
     <OpenPathDialog />
     <ArchiveDialog />
+    <RenderDialog />
   </TooltipProvider>
   <a href="#download" hidden aria-hidden="true" bind:this={editor.refs.downloadLink}></a>
   <div class="mcr-portal-root" bind:this={editor.portalTarget}></div>

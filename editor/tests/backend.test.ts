@@ -79,3 +79,38 @@ test('demoTrack falls back to the bundled demo track on HTTP 404 (pure API mode)
   expect(track).toEqual(defaultDemoTrack());
   expect(track?.keyframes.length).toBeGreaterThanOrEqual(2);
 });
+
+test('mask, reopen, and export endpoints preserve status codes on errors', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ok: true, mode: 'blacklist', boxes: [], hidden: 12 }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true, state: 'preparing' }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'rendering', frame: 5, frames: 60, output: 'out.mp4', error: null, elapsed_ms: 500 }))
+    .mockResolvedValueOnce(Response.json({ ok: true, state: 'cancelled' }))
+    .mockResolvedValueOnce(Response.json({ ok: false, error: 'not found' }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ok: false, error: 'exporting' }, { status: 409 }));
+  vi.stubGlobal('fetch', fetch);
+  const backend = createHttpBackend('http://127.0.0.1:7878');
+
+  const maskRes = await backend.setMask?.({
+    mode: 'blacklist',
+    boxes: [{ box: [0, 64, 0, 5, 70, 5], from_ms: 1000, to_ms: 3000 }],
+  });
+  expect(maskRes?.hidden).toBe(12);
+  await backend.reopenPreview?.();
+  await backend.startExport?.({
+    output: 'C:\\tmp\\out.mp4',
+    width: 1920,
+    height: 1080,
+    fps: 60,
+    start_ms: 0,
+    end_ms: 2000,
+  });
+  const st = await backend.exportStatus?.();
+  expect(st?.state).toBe('rendering');
+  expect(st?.frame).toBe(5);
+  await backend.cancelExport?.();
+
+  await expect(backend.getMask?.()).rejects.toMatchObject({ status: 404 });
+  await expect(backend.setMask?.({ mode: 'off', boxes: [] })).rejects.toMatchObject({ status: 409 });
+});

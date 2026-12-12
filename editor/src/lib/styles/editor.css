@@ -71,8 +71,8 @@
 /* 3. 主視窗與右欄的 CSS Grid 版面配置（CSS 變數由 editor-layout.js 拖曳與 localStorage 更新） */
 :where(.mcr-editor) .app {
   --right-w: 380px;
-  --tl-h: 118px;
-  --graph-h: 220px;
+  --tl-h: 158px;
+  --graph-h: 196px;
   --preview-h: 250px;
   height: 100%;
   display: grid;

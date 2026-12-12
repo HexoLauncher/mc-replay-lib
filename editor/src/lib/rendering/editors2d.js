@@ -120,6 +120,8 @@ export function createTimelineAndCurveEditors({
     visibleChannels: new Set(['x', 'y', 'z']),
     normalize: false,
     syncTimeZoom: true,
+    maskSchedule: { mode: 'off', boxes: [] },
+    selectedMaskId: null,
   };
 
   // Horizontal time window (shared between Timeline & Curve Editor)
@@ -258,8 +260,45 @@ export function createTimelineAndCurveEditors({
     return bounds.min + ((bottom - y) / plotH) * (bounds.max - bounds.min);
   }
 
+  function timelineLayout(height) {
+    const gap = 3;
+    const topPad = 3;
+    const bottomPad = 3;
+    const avail = Math.max(36, height - RULER_H - topPad - bottomPad - gap * 2);
+    const lane1Top = RULER_H + topPad;
+    const lane1H = Math.max(12, Math.floor(avail * 0.34));
+    const lane2Top = lane1Top + lane1H + gap;
+    const lane2H = Math.max(12, Math.floor(avail * 0.34));
+    const lane3Top = lane2Top + lane2H + gap;
+    const lane3H = Math.max(12, height - lane3Top - bottomPad);
+    return {
+      lane1Top, lane1H, lane1Mid: lane1Top + lane1H * 0.5,
+      lane2Top, lane2H, lane2Mid: lane2Top + lane2H * 0.5,
+      lane3Top, lane3H, lane3Mid: lane3Top + lane3H * 0.5,
+    };
+  }
+
+  function maskBarRects(width, layout) {
+    const boxes = state.maskSchedule?.boxes ?? [];
+    if (!boxes.length) return [];
+    const maxSlots = Math.min(boxes.length, 4);
+    const padY = 2;
+    const innerH = Math.max(10, layout.lane3H - padY * 2);
+    const gap = maxSlots > 1 ? 2 : 0;
+    const rowH = Math.max(6, Math.floor((innerH - gap * (maxSlots - 1)) / maxSlots));
+    return boxes.map((box, idx) => {
+      const slot = idx % maxSlots;
+      const startMs = box.from_ms ?? 0;
+      const endMs = box.to_ms ?? state.replayDurationMs;
+      const x0 = repTimeToX(startMs, width);
+      const x1 = Math.max(x0 + 6, repTimeToX(endMs, width));
+      const y = layout.lane3Top + padY + slot * (rowH + gap);
+      return { box, x0, x1, y, h: rowH };
+    });
+  }
+
   // =========================================================================
-  // Render Dual-Track Dope Sheet Timeline
+  // Render Dual-Track Dope Sheet Timeline + Mask Range Lane
   // =========================================================================
   function renderTimeline() {
     ensureAutoTimeView();
@@ -269,12 +308,8 @@ export function createTimelineAndCurveEditors({
     tlCtx.fillRect(0, 0, width, height);
 
     const plotW = Math.max(1, width - PAD_LEFT - PAD_RIGHT);
-    const lane1Top = RULER_H + 6;
-    const lane1H = Math.round((height - RULER_H - 22) * 0.46);
-    const lane2Top = lane1Top + lane1H + 8;
-    const lane2H = Math.max(30, height - lane2Top - 8);
-    const lane1Mid = lane1Top + lane1H * 0.5;
-    const lane2Mid = lane2Top + lane2H * 0.5;
+    const layout = timelineLayout(height);
+    const { lane1Top, lane1H, lane1Mid, lane2Top, lane2H, lane2Mid, lane3Top, lane3H } = layout;
 
     // Ruler background
     tlCtx.fillStyle = '#262626';
@@ -331,6 +366,10 @@ export function createTimelineAndCurveEditors({
     // Lane 2: Replay Source Track
     tlCtx.fillStyle = 'rgba(255, 255, 255, 0.035)';
     tlCtx.fillRect(0, lane2Top, width, lane2H);
+
+    // Lane 3: Block Mask Time Ranges
+    tlCtx.fillStyle = 'rgba(255, 170, 64, 0.045)';
+    tlCtx.fillRect(0, lane3Top, width, lane3H);
 
     // Everything placed by time stays inside the plot area once zoomed or panned.
     tlCtx.save();
@@ -480,7 +519,7 @@ export function createTimelineAndCurveEditors({
     };
     keys.forEach((_, idx) => drawKey(idx));
 
-    // Replay Playhead on Lane 2
+    // Replay Playhead across Lane 2 and Lane 3
     const sample = sampleTrack(state.track, state.playhead);
     const repHeadX = repTimeToX(sample?.replay_ms ?? 0, width);
     tlCtx.strokeStyle = '#7d9fd6';
@@ -488,9 +527,52 @@ export function createTimelineAndCurveEditors({
     tlCtx.setLineDash([4, 3]);
     tlCtx.beginPath();
     tlCtx.moveTo(repHeadX, lane2Top - 2);
-    tlCtx.lineTo(repHeadX, lane2Top + lane2H + 2);
+    tlCtx.lineTo(repHeadX, lane3Top + lane3H + 2);
     tlCtx.stroke();
     tlCtx.setLineDash([]);
+
+    // Lane 3: Mask Box Active Range Bars (aligned to replay-time scale)
+    const bars = maskBarRects(width, layout);
+    const modeOff = !state.maskSchedule || state.maskSchedule.mode === 'off';
+    // Draw unselected first, selected last so selected bar and handles stay on top
+    const orderedBars = [
+      ...bars.filter(b => b.box.id !== state.selectedMaskId),
+      ...bars.filter(b => b.box.id === state.selectedMaskId),
+    ];
+    for (const bar of orderedBars) {
+      const { box, x0, x1, y, h } = bar;
+      const isSel = box.id === state.selectedMaskId;
+      const active = !modeOff && box.enabled;
+      const fill = isSel
+        ? (active ? 'rgba(255, 170, 64, 0.42)' : 'rgba(241, 88, 0, 0.24)')
+        : (active ? 'rgba(180, 180, 180, 0.28)' : 'rgba(115, 115, 115, 0.14)');
+      const stroke = isSel
+        ? (active ? '#ffaa40' : '#f15800')
+        : (active ? '#a0a0a0' : '#666666');
+      tlCtx.fillStyle = fill;
+      tlCtx.fillRect(x0, y, x1 - x0, h);
+      tlCtx.strokeStyle = stroke;
+      tlCtx.lineWidth = isSel ? 1.5 : 1;
+      tlCtx.strokeRect(x0 + 0.5, y + 0.5, Math.max(1, x1 - x0 - 1), Math.max(1, h - 1));
+
+      // Edge grab tabs (solid for finite bounds, subtle notch for open-ended bounds)
+      const tabW = Math.min(4, Math.max(2, (x1 - x0) * 0.2));
+      tlCtx.fillStyle = box.from_ms !== null ? stroke : 'rgba(255,255,255,0.22)';
+      tlCtx.fillRect(x0, y, tabW, h);
+      tlCtx.fillStyle = box.to_ms !== null ? stroke : 'rgba(255,255,255,0.22)';
+      tlCtx.fillRect(x1 - tabW, y, tabW, h);
+
+      if (x1 - x0 >= 38 && h >= 11) {
+        tlCtx.save();
+        tlCtx.beginPath();
+        tlCtx.rect(x0 + 5, y, Math.max(0, x1 - x0 - 10), h);
+        tlCtx.clip();
+        tlCtx.font = '600 10px Inter, "Segoe UI", sans-serif';
+        tlCtx.fillStyle = isSel ? '#fff3e0' : (active ? '#e2e2e2' : '#9a9a9a');
+        tlCtx.fillText(box.name, x0 + 6, y + Math.min(h - 2, Math.round(h * 0.76)));
+        tlCtx.restore();
+      }
+    }
 
     tlCtx.restore();
 
@@ -773,12 +855,24 @@ export function createTimelineAndCurveEditors({
     const { x, y, width, height } = pt;
     if (y <= RULER_H + 2) return { kind: 'scrubRuler' };
 
-    const lane1Top = RULER_H + 6;
-    const lane1H = Math.round((height - RULER_H - 22) * 0.46);
-    const lane2Top = lane1Top + lane1H + 8;
-    const lane2H = Math.max(30, height - lane2Top - 8);
-    const lane1Mid = lane1Top + lane1H * 0.5;
-    const lane2Mid = lane2Top + lane2H * 0.5;
+    const layout = timelineLayout(height);
+    const { lane1Mid, lane2Top, lane2Mid, lane3Top } = layout;
+
+    // Lane 3: Mask box range bars
+    if (y >= lane3Top - 2) {
+      const bars = maskBarRects(width, layout);
+      const searchOrder = [
+        ...bars.filter(b => b.box.id === state.selectedMaskId),
+        ...bars.filter(b => b.box.id !== state.selectedMaskId).reverse(),
+      ];
+      for (const bar of searchOrder) {
+        if (y < bar.y - 3 || y > bar.y + bar.h + 3) continue;
+        if (Math.abs(x - bar.x0) <= 7) return { kind: 'tlMaskEdge', boxId: bar.box.id, edge: 'from' };
+        if (Math.abs(x - bar.x1) <= 7) return { kind: 'tlMaskEdge', boxId: bar.box.id, edge: 'to' };
+        if (x >= bar.x0 && x <= bar.x1) return { kind: 'tlMaskBody', boxId: bar.box.id };
+      }
+      return { kind: 'tlMaskEmpty' };
+    }
 
     // Upper lane keyframes
     for (const [idx, k] of state.track.keyframes.entries()) {
@@ -895,6 +989,29 @@ export function createTimelineAndCurveEditors({
       if (hit.kind === 'scrubRuler') {
         callbacks.scrubPlayhead?.(xToTime(pt.x, pt.width));
         drag = { kind: 'scrub', editor, wrap };
+        return;
+      }
+      if (hit.kind === 'tlMaskEdge' || hit.kind === 'tlMaskBody') {
+        callbacks.selectMaskBox?.(hit.boxId, true);
+        const box = state.maskSchedule?.boxes?.find(b => b.id === hit.boxId);
+        if (box) {
+          drag = {
+            kind: 'dragMaskRange',
+            editor,
+            wrap,
+            mode: hit.kind === 'tlMaskEdge' ? hit.edge : 'body',
+            boxId: box.id,
+            startFrom: box.from_ms,
+            startTo: box.to_ms,
+            startPt: pt,
+            before: callbacks.beginMaskEdit?.(),
+            moved: false,
+          };
+        }
+        return;
+      }
+      if (hit.kind === 'tlMaskEmpty') {
+        callbacks.seekReplayTime?.(xToRepTime(pt.x, pt.width));
         return;
       }
       if (hit.kind === 'tlMarker') {
@@ -1054,6 +1171,38 @@ export function createTimelineAndCurveEditors({
       return;
     }
 
+    if (drag.kind === 'dragMaskRange') {
+      if (!drag.moved && Math.abs(pt.x - drag.startPt.x) < 3) return;
+      drag.moved = true;
+      const dur = Math.max(50, state.replayDurationMs);
+      let nextFrom = drag.startFrom;
+      let nextTo = drag.startTo;
+      if (drag.mode === 'from') {
+        const raw = callbacks.snapTime?.(xToRepTime(pt.x, pt.width)) ?? Math.round(xToRepTime(pt.x, pt.width));
+        const maxBound = nextTo !== null ? Math.max(0, nextTo - 50) : dur;
+        nextFrom = clamp(raw, 0, maxBound);
+      } else if (drag.mode === 'to') {
+        const raw = callbacks.snapTime?.(xToRepTime(pt.x, pt.width)) ?? Math.round(xToRepTime(pt.x, pt.width));
+        const minBound = nextFrom !== null ? Math.min(dur, nextFrom + 50) : 50;
+        nextTo = clamp(raw, minBound, dur);
+      } else {
+        const rawDt = xToTime(pt.x, pt.width) - xToTime(drag.startPt.x, pt.width);
+        const dt = callbacks.snapDelta?.(rawDt) ?? Math.round(rawDt);
+        if (drag.startFrom !== null && drag.startTo !== null) {
+          const span = Math.max(50, drag.startTo - drag.startFrom);
+          const shiftedFrom = clamp(drag.startFrom + dt, 0, Math.max(0, dur - span));
+          nextFrom = shiftedFrom;
+          nextTo = shiftedFrom + span;
+        } else if (drag.startFrom !== null) {
+          nextFrom = clamp(drag.startFrom + dt, 0, dur);
+        } else if (drag.startTo !== null) {
+          nextTo = clamp(drag.startTo + dt, 50, dur);
+        }
+      }
+      callbacks.mutateMaskBoxLive?.(drag.boxId, { from_ms: nextFrom, to_ms: nextTo });
+      return;
+    }
+
     if (drag.kind === 'moveTlKeys') {
       restoreTrack(drag.before);
       const rawTarget = callbacks.snapTime?.(xToTime(pt.x, pt.width)) ?? Math.round(xToTime(pt.x, pt.width));
@@ -1156,6 +1305,14 @@ export function createTimelineAndCurveEditors({
       return;
     }
 
+    if (cur.kind === 'dragMaskRange') {
+      if (cur.moved && cur.before) {
+        callbacks.finishMaskEdit?.(cur.before, false, '已調整遮罩時間區間');
+      } else if (cur.before) {
+        callbacks.finishMaskEdit?.(cur.before, true);
+      }
+      return;
+    }
     if (cur.kind === 'moveReplayDots' && !cur.moved) {
       callbacks.finishEdit?.(cur.before, true);
       return;
@@ -1356,7 +1513,9 @@ export function createTimelineAndCurveEditors({
     if (modal) cancelModal();
     const current = drag;
     drag = null;
-    if (current?.before) callbacks.finishEdit?.(current.before, true);
+    if (current?.kind === 'dragMaskRange' && current.before) {
+      callbacks.finishMaskEdit?.(current.before, true);
+    } else if (current?.before) callbacks.finishEdit?.(current.before, true);
     else if (current) renderAll();
   }
 

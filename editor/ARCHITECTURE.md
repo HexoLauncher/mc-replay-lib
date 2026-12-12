@@ -15,13 +15,16 @@ editor/
 │       │   ├── model.js            # 關鍵影格插值、四元數、匯入／匯出、驗證
 │       │   ├── math3d.js           # 3D 相機投影、向量與矩陣運算
 │       │   ├── follow.js           # 空拍機跟隨路徑規劃、避障（Viterbi）、烘焙
+│       │   ├── mask.ts             # 方塊遮罩時間區間 [from, to) 判斷、座標正規化與 bridge payload 轉換
 │       │   ├── terrain-live.js     # 即時區塊地形 mesh 解析與 newest-only loader
 │       │   └── client-preview.js   # MCRF v1（含深度）畫格容器解析
 │       ├── rendering/              # 命令式 Canvas／WebGL 繪圖器（演算法與配色獨立）
-│       │   ├── viewport3d.js       # WebGL2／2D fallback 3D 視埠、深度重投影與 context 恢復
-│       │   └── editors2d.js        # 時間軸雙排（輸出／錄影時間）與曲線編輯器
+│       │   ├── viewport3d.js       # WebGL2／2D fallback 3D 視埠、遮罩盒繪製與面控制點拖曳、深度重投影與 context 恢復
+│       │   └── editors2d.js        # 時間軸三排（攝影機／錄影來源／遮罩區間）與曲線編輯器
 │       ├── state/                  # 每實例 Svelte 5 runes 狀態與生命週期接線
 │       │   ├── camera-document.svelte.ts
+│       │   ├── mask-document.svelte.ts
+│       │   ├── export-state.svelte.ts
 │       │   ├── playback.svelte.ts
 │       │   ├── curve-view.svelte.ts
 │       │   ├── replay-data.svelte.ts
@@ -55,6 +58,8 @@ editor/
 `ReplayEditor.svelte` 建立 `EditorView` 並透過 Svelte context（`provideEditor` / `getEditor`）提供給所有子元件，保證多實例完全隔離：
 
 - **`CameraDocument`**（`camera-document.svelte.ts`）：持有 `$state.raw` 的 `track` 搭配 `#revision` 計數器（拖曳原地修改時 `markTrackMutated()` 遞增，整份替換時重新指派）、`selected`、`selectedSet`、最多 100 筆 undo/redo 堆疊與純軌道編輯方法。`onTrackChange` 僅在 `commit`、`undo`、`redo`、`setTrack` 後送出 `structuredClone` 快照，拖曳期間與取消時不觸發。
+- **`MaskDocument`**（`mask-document.svelte.ts`）：管理方塊遮罩模式（`off`／`blacklist`／`whitelist`）與遮罩盒清單（含座標、啟用狀態與錄影時間區間 `[from_ms, to_ms)`），內建 undo/redo 與 dirty 追蹤，由 `EditorView` 與 `CameraDocument` 交錯協調復原順序並合併 `onDirtyChange`。隨錄影檔以 `mcreplay/mask.json` 存取，編輯後經 150 ms 防抖推送至 `/api/preview/mask`。
+- **`ExportState`**（`export-state.svelte.ts`）：管理「算繪動畫…」對話框表單（輸出路徑、解析度預設與自訂、FPS、時間區間）與非同步輸出流程（寫回路徑與遮罩 → `/api/preview/reopen` → 推送遮罩 → `POST /api/preview/export` → 每 500 ms 輪詢進度／取消），輸出期間暫停即時預覽並於狀態列顯示可點擊進度徽章。
 - **`Playback`**（`playback.svelte.ts`）：持有 `playhead`、`playing`、`autoKey` 與播放 RAF 迴圈。
 - **`CurveView`**（`curve-view.svelte.ts`）：持有 `activeChannel`、`SvelteSet` 的 `visibleChannels`、`normalize` 與通道預設組合。
 - **`ReplayData`**（`replay-data.svelte.ts`）：持有 `backendOnline`、`summary`、`markers`、`liveEntities`，衍生 `backendBadge`/`initialMarkerCount`/`events`/`contextCount`/`playerTargets`，負責實體插值與節流請求。
@@ -89,9 +94,13 @@ editor/
 | `GET /api/replay/occupancy` | 取得方塊佔用格供跟隨避障 |
 | `POST /api/replay/terrain.mesh` | 依中心區塊、視野距離與已持有 chunk 清單增量串流地形 mesh |
 | `GET /api/preview/status` | 4 秒輪詢 Minecraft 預覽客戶端與 Iris 光影狀態 |
-| `POST /api/replay/frame` | 向預覽客戶端請求 BMP 或含深度之 MCRF v1 畫格 |
+| `POST /api/preview/reopen` | 強制指示預覽客戶端重新開啟目前錄影（寫回後重載最新攝影機路徑） |
+| `GET / POST /api/preview/mask` | 代理預覽客戶端 `/mask`（原樣轉傳 HTTP 狀態碼與 JSON，含 400／404／409） |
+| `GET / POST /api/preview/export` | 代理預覽客戶端 `/export` 啟動影片算繪（202）與查詢進度（200） |
+| `POST /api/preview/export/cancel` | 代理預覽客戶端 `/export/cancel` 中止進行中的影片輸出 |
+| `POST /api/replay/frame` | 向預覽客戶端請求 BMP 或含深度之 MCRF v1 畫格（輸出中回傳 409） |
 | `POST /api/convert/import` / `export` | 攝影機路徑與標記點格式轉換 |
-| `POST /api/replay/save` / `download` | 寫回或打包下載修改／裁切後的錄影檔 |
+| `POST /api/replay/save` / `download` | 寫回或打包下載修改／裁切後的錄影檔（含 `mcreplay/mask.json`） |
 | `GET /demo/camera_free_12s.json` | 載入示範 3D 攝影機路徑 |
 
 ## 驗證方式

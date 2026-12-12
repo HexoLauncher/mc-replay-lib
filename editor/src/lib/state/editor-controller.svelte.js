@@ -7,6 +7,7 @@ import { createTerrainController } from './terrain-controller.js';
 import { bindEditorShortcuts } from './editor-shortcuts.js';
 import { editorStorage } from './editor-storage.js';
 import { createRecordingActions } from './recording-actions.js';
+import { classifyMaskError, toBridgeMaskPayload } from '../core/mask.js';
 import {
   clone,
   fromMinecraftAngles,
@@ -29,7 +30,17 @@ import {
 export function createEditor(root, view, backend, { recordingPath, storageKey, onStatus }) {
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
-  const { cameraDocument, playback, curveView, replayData, follow, viewport: viewportState, preview } = view;
+  const {
+    cameraDocument,
+    maskDocument,
+    exportState,
+    playback,
+    curveView,
+    replayData,
+    follow,
+    viewport: viewportState,
+    preview,
+  } = view;
 
   const { invalidatePreview, requestPreview, resetPreview, setPreviewViewSettings } = createPreview(backend, {
     onImage: url => preview.setImage(url),
@@ -74,13 +85,28 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     status(source === 'demo' ? '已載入示範 3D 攝影機路徑' : `已載入路徑（${source}）`);
   }
 
+  function finishMaskGesture(before, cancel, cancelLabel, commitLabel) {
+    if (cancel) {
+      maskDocument.restore(before);
+      status(cancelLabel);
+      return;
+    }
+    if (maskDocument.commit(before)) {
+      status(commitLabel);
+    }
+  }
+
   function applyReplaySummary(summary, autoUseTrack = true) {
     resetPreview();
     terrain.reset();
     replayData.applySummary(summary);
+    if (autoUseTrack) {
+      maskDocument.load(summary.mask ?? null);
+      view.selectionKind = 'keyframe';
+    }
     follow.syncTarget();
     view.archive.trimStart = '0';
-    view.archive.trimEnd = Math.max(0.1, summary.duration_ms / 1000).toFixed(2);
+    view.archive.trimEnd = (Math.max(100, summary.duration_ms) / 1000).toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
 
     if (autoUseTrack && summary.embedded_track?.keyframes?.length) {
       setTrack(summary.embedded_track, `${summary.file_name} 內嵌路徑`);
@@ -107,10 +133,30 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
 
   const viewport = createViewport(view.refs.viewport3d, view.refs.viewportHud, {
     select(index, additive) {
+      view.selectionKind = 'keyframe';
       cameraDocument.selectKey(index, additive);
       playback.playhead = cameraDocument.track.keyframes[cameraDocument.selected].output_ms;
       view.stopPlayback();
     },
+    selectMaskBox: (id, openTab = false) => flushSync(() => {
+      view.selectMaskBox(id, openTab);
+      view.stopPlayback();
+    }),
+    addMaskBox: (min, max) => flushSync(() => {
+      const box = maskDocument.addBox({ min, max });
+      view.selectionKind = 'mask';
+      view.selectPropertyTab('viewMaskPane');
+      status(`已新增遮罩盒：${box.name}`);
+      return box;
+    }),
+    beginMaskEdit: () => (view.stopPlayback(), maskDocument.snapshot()),
+    mutateMaskBoxLive: (id, patch) => flushSync(() => {
+      maskDocument.mutateBoxLive(id, patch);
+    }),
+    restoreMaskSchedule: snapshot => flushSync(() => {
+      maskDocument.restore(snapshot);
+    }),
+    finishMaskEdit: (before, cancel, label) => finishMaskGesture(before, cancel, '已取消遮罩編輯', label),
     begin: () => (view.stopPlayback(), clone(cameraDocument.track)),
     restoreWorkingTrack: snapshot => { cameraDocument.track = clone(snapshot); },
     moveSelected3D: (nextPos, delta) => flushSync(() => {
@@ -128,7 +174,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     editCameraPose: (...args) => flushSync(() => view.editCameraPose(...args)),
     insertKeyframeFromViewport: (cam, isCamView) => view.insertKeyframeFromViewport(cam, isCamView),
     duplicateSelected: () => view.duplicateSelectedKey(),
-    deleteSelected: () => view.deleteSelectedKeys(),
+    deleteSelected: () => view.deleteActiveSelection(),
     clickMarker: (idx, createKey) => view.handleMarkerInteraction(idx, createKey),
     clickEntity: (ent, moveThere) => view.clickEntity(ent, moveThere),
     finish: (before, cancel, label) => finishGesture(before, cancel, '已取消變形操作', label),
@@ -139,7 +185,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     },
     onViewStateChange(vs) {
       viewportState.applyViewState(vs);
-      if (vs.shadingMode !== 'rendered' || !replayData.backendOnline || !replayData.summary) return;
+      if (vs.shadingMode !== 'rendered' || !replayData.backendOnline || !replayData.summary || exportState.isRunning) return;
       const sample = sampleTrack(cameraDocument.track, playback.playhead);
       const cam = vs.activeCamera;
       requestPreview(sample, replayData.summary, replayData.backendOnline, {
@@ -170,11 +216,24 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       },
       seekReplayTime: repMs => view.seekOutputForReplayTime(repMs),
       selectKey: (idx, additive, jumpPlayhead = true, preserveMulti = false) => flushSync(() => {
+        view.selectionKind = 'keyframe';
         cameraDocument.selectKey(idx, additive, preserveMulti);
         if (jumpPlayhead) playback.playhead = cameraDocument.track.keyframes[cameraDocument.selected].output_ms;
         view.stopPlayback();
         view.syncVideo();
       }),
+      selectMaskBox: (id, openTab = false) => flushSync(() => {
+        view.selectMaskBox(id, openTab);
+        view.stopPlayback();
+      }),
+      beginMaskEdit: () => (view.stopPlayback(), maskDocument.snapshot()),
+      mutateMaskBoxLive: (id, patch) => flushSync(() => {
+        maskDocument.mutateBoxLive(id, patch);
+      }),
+      restoreMaskSchedule: snapshot => flushSync(() => {
+        maskDocument.restore(snapshot);
+      }),
+      finishMaskEdit: (before, cancel, label) => finishMaskGesture(before, cancel, '已取消遮罩區間編輯', label),
       setBoxSelection(indices, additive) {
         cameraDocument.selectedSet = new Set(additive ? [...cameraDocument.selectedSet, ...indices] : indices);
         if (indices.length) cameraDocument.selected = indices.at(-1);
@@ -191,7 +250,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       },
       insertKeyAtPlayhead: () => view.insertKeyAtPlayhead(),
       duplicateSelected: () => view.duplicateSelectedKey(),
-      deleteSelected: () => view.deleteSelectedKeys(),
+      deleteSelected: () => view.deleteActiveSelection(),
       cycleTangentMode() {
         const order = ['smooth', 'aligned', 'free', 'linear'];
         const cur = getKeyTangentMode(cameraDocument.track.keyframes[cameraDocument.selected]);
@@ -212,6 +271,11 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
   // Drive imperative renderers reactively via Svelte 5 effects
   let lastViewportReset = -1;
   let lastCurveReset = -1;
+  let maskPushTimer = null;
+  let maskPushAbort = null;
+  let maskPushedOnce = false;
+  let lastPushedMaskKey = '';
+
   const cleanupEffects = $effect.root(() => {
     $effect.pre(() => {
       const dur = cameraDocument.duration;
@@ -221,6 +285,9 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     $effect(() => {
       const track = cameraDocument.track;
       cameraDocument.revision;
+      const maskSchedule = maskDocument.schedule;
+      maskDocument.revision;
+      const selectedMaskId = maskDocument.selectedId;
       const selected = cameraDocument.selected;
       const selectedSet = cameraDocument.selectedSet;
       const playhead = playback.playhead;
@@ -231,6 +298,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       const showTerrain = viewportState.showTerrain;
       const showEntities = viewportState.showEntities;
       const showGizmo = viewportState.showGizmo;
+      const showMasks = viewportState.showMasks;
       const distance = viewportState.distance;
       const resetEpoch = view.viewportResetEpoch;
 
@@ -241,6 +309,8 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
         terrain.request(sample, distance);
         viewport.update({
           track, selected, selectedSet, playhead,
+          replayMs: sample?.replay_ms ?? 0,
+          maskSchedule, selectedMaskId, showMasks,
           terrain: summary?.terrain ?? null,
           entities: replayData.interpolateEntitiesAt(sample?.replay_ms ?? 0),
           trajectories: summary?.trajectories ?? [],
@@ -252,6 +322,9 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     $effect(() => {
       const track = cameraDocument.track;
       cameraDocument.revision;
+      const maskSchedule = maskDocument.schedule;
+      maskDocument.revision;
+      const selectedMaskId = maskDocument.selectedId;
       const selected = cameraDocument.selected;
       const selectedSet = cameraDocument.selectedSet;
       const playhead = playback.playhead;
@@ -270,7 +343,65 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
         editors2d.update({
           track, selected, selectedSet, playhead, replayDurationMs,
           replaySummary, markers, activeChannel, visibleChannels, normalize,
+          maskSchedule, selectedMaskId,
         }, resetZoom);
+      });
+    });
+
+    // Live debounced (~150ms) mask push to preview bridge
+    $effect(() => {
+      const maskSchedule = maskDocument.schedule;
+      maskDocument.revision;
+      const online = replayData.backendOnline && preview.online;
+      const summary = replayData.summary;
+      const exporting = exportState.isRunning;
+
+      untrack(() => {
+        if (maskPushTimer) {
+          clearTimeout(maskPushTimer);
+          maskPushTimer = null;
+        }
+        if (!backend.setMask || !online || !summary || exporting) return;
+        const payload = toBridgeMaskPayload(maskSchedule);
+        const key = `${summary.path}|${JSON.stringify(payload)}`;
+        const isEmptyOff = payload.mode === 'off' && payload.boxes.length === 0;
+        if (isEmptyOff && !maskPushedOnce) return;
+        if (key === lastPushedMaskKey) return;
+
+        maskPushTimer = setTimeout(async () => {
+          maskPushTimer = null;
+          maskPushAbort?.abort();
+          const controller = new AbortController();
+          maskPushAbort = controller;
+          const onAbort = () => controller.abort();
+          signal.addEventListener('abort', onAbort, { once: true });
+          try {
+            const res = await backend.setMask(payload, controller.signal);
+            if (signal.aborted || controller.signal.aborted) return;
+            maskPushedOnce = true;
+            lastPushedMaskKey = key;
+            maskDocument.setBridgeFeedback({
+              error: null,
+              unsupported: false,
+              hidden: typeof res?.hidden === 'number' ? res.hidden : null,
+            });
+            invalidatePreview();
+            view.requestPreviewRefresh();
+          } catch (err) {
+            if (signal.aborted || controller.signal.aborted) return;
+            const info = classifyMaskError(err);
+            maskDocument.setBridgeFeedback({
+              error: info.message,
+              unsupported: info.unsupported,
+            });
+            if (info.unsupported) {
+              status(info.message);
+            }
+          } finally {
+            signal.removeEventListener('abort', onAbort);
+            if (maskPushAbort === controller) maskPushAbort = null;
+          }
+        }, 150);
       });
     });
 
@@ -285,10 +416,15 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       const fog = viewportState.fog;
       const shaders = viewportState.shaders;
       const previewStarting = preview.starting;
+      const exporting = exportState.isRunning;
       view.previewRefreshEpoch;
 
       untrack(() => {
         setPreviewViewSettings({ renderDistance: viewportState.distance, fog, shaders });
+        if (exporting) {
+          preview.setStatus('影片輸出進行中，暫停即時預覽…', 'busy');
+          return;
+        }
         if (!online || !summary || previewStarting) return;
         const sample = sampleTrack(track, playhead);
         const vs = viewport.getViewState();
@@ -349,7 +485,10 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
 
   function dispose() {
     lifecycle.abort();
+    if (maskPushTimer) clearTimeout(maskPushTimer);
+    maskPushAbort?.abort();
     cleanupEffects();
+    exportState.dispose();
     preview.dispose();
     replayData.dispose();
     terrain.dispose();

@@ -52,6 +52,7 @@ export class CameraDocument {
   constructor(
     private readonly onTrackChange?: (track: CameraTrack) => void,
     private readonly onDirtyChange?: (dirty: boolean) => void,
+    private readonly onHistoryChange?: (event: 'push' | 'clear') => void,
   ) {}
 
   #notifyTrackChange() {
@@ -112,6 +113,7 @@ export class CameraDocument {
     this.#future = [];
     this.#currentStateId = ++this.#nextStateId;
     this.#savedStateId = this.#currentStateId;
+    this.onHistoryChange?.('clear');
     this.#notifyTrackChange();
     this.#notifyDirty();
   }
@@ -128,6 +130,7 @@ export class CameraDocument {
     this.#currentStateId = ++this.#nextStateId;
     this.markTrackMutated();
     this.normalizeSelection();
+    this.onHistoryChange?.('push');
     this.#notifyTrackChange();
     this.#notifyDirty();
     return true;

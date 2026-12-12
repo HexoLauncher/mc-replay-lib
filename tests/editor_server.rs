@@ -759,3 +759,772 @@ fn slow_terrain_mesh_does_not_block_frame_status_or_entities() {
     let mesh_resp = mesh_thread.join().unwrap();
     assert_eq!(mesh_resp.status, 200);
 }
+
+#[test]
+fn preview_mask_reopen_and_export_proxies_preserve_bridge_status_codes() {
+    let rec_dir = tempfile::tempdir().unwrap();
+    create_flashback_recording(rec_dir.path(), "26.1.2", 775);
+
+    #[derive(Default)]
+    struct BridgeState {
+        open_count: usize,
+        mask_mode: String,
+        mask_status_override: Option<(u16, Value)>,
+        exporting: bool,
+        export_state: String,
+        last_export_body: Option<Value>,
+        last_mask_body: Option<Value>,
+    }
+
+    let state = Arc::new(Mutex::new(BridgeState {
+        mask_mode: "off".into(),
+        export_state: "idle".into(),
+        ..Default::default()
+    }));
+    let rec_canonical = fs::canonicalize(rec_dir.path())
+        .unwrap()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bridge_addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let state_bg = Arc::clone(&state);
+    let rec_path_bg = rec_canonical.clone();
+
+    let bridge_thread = thread::spawn(move || {
+        for stream in listener.incoming() {
+            if stop_bg.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(mut stream) = stream else { break };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut header_end = None;
+            let mut content_length = 0usize;
+            while let Ok(n) = stream.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let head_str = String::from_utf8_lossy(&raw[..pos]);
+                    for line in head_str.lines().skip(1) {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(end) = header_end
+                    && raw.len() >= end + content_length
+                {
+                    break;
+                }
+            }
+            let end = header_end.unwrap_or(raw.len());
+            let head = String::from_utf8_lossy(&raw[..end]);
+            let first = head.lines().next().unwrap_or("");
+            let body_bytes = &raw[end..];
+            let mut st = state_bg.lock().unwrap();
+
+            let write_json = |stream: &mut TcpStream, code: u16, reason: &str, val: &Value| {
+                let bytes = serde_json::to_vec(val).unwrap();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = stream.write_all(&bytes);
+            };
+
+            if first.starts_with("GET /status") {
+                write_json(
+                    &mut stream,
+                    200,
+                    "OK",
+                    &json!({
+                        "ok": true,
+                        "backend": "flashback",
+                        "minecraft": "26.1.2",
+                        "protocol": 775,
+                        "ready": true,
+                        "replay_open": true,
+                        "path": rec_path_bg,
+                    }),
+                );
+            } else if first.starts_with("POST /open") {
+                if st.exporting {
+                    write_json(
+                        &mut stream,
+                        409,
+                        "Conflict",
+                        &json!({ "ok": false, "error": "export in progress" }),
+                    );
+                } else {
+                    st.open_count += 1;
+                    write_json(&mut stream, 200, "OK", &json!({ "ok": true }));
+                }
+            } else if first.starts_with("POST /frame") {
+                if st.exporting {
+                    write_json(
+                        &mut stream,
+                        409,
+                        "Conflict",
+                        &json!({ "ok": false, "error": "export in progress" }),
+                    );
+                } else {
+                    let bmp = b"BMmockbmp";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/bmp\r\nX-Bridge-Total-Ms: 4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bmp.len()
+                    );
+                    let _ = stream.write_all(bmp);
+                }
+            } else if first.starts_with("GET /mask") {
+                if let Some((code, val)) = st.mask_status_override.clone() {
+                    write_json(&mut stream, code, "Error", &val);
+                } else {
+                    write_json(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &json!({
+                            "ok": true,
+                            "mode": st.mask_mode,
+                            "boxes": [],
+                            "active": [],
+                            "hidden": 0,
+                            "available": true
+                        }),
+                    );
+                }
+            } else if first.starts_with("POST /mask") {
+                if st.exporting {
+                    write_json(
+                        &mut stream,
+                        409,
+                        "Conflict",
+                        &json!({ "ok": false, "error": "export in progress" }),
+                    );
+                } else if let Some((code, val)) = st.mask_status_override.clone() {
+                    write_json(&mut stream, code, "Error", &val);
+                } else {
+                    let val: Value = serde_json::from_slice(body_bytes).unwrap();
+                    st.mask_mode = val["mode"].as_str().unwrap_or("off").into();
+                    st.last_mask_body = Some(val.clone());
+                    write_json(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &json!({
+                            "ok": true,
+                            "mode": st.mask_mode,
+                            "boxes": val["boxes"],
+                            "active": [0],
+                            "hidden": 42,
+                            "available": true
+                        }),
+                    );
+                }
+            } else if first.starts_with("POST /export/cancel") {
+                st.exporting = false;
+                st.export_state = "cancelled".into();
+                write_json(&mut stream, 200, "OK", &json!({ "ok": true, "state": "cancelled" }));
+            } else if first.starts_with("POST /export") {
+                let val: Value = serde_json::from_slice(body_bytes).unwrap();
+                st.last_export_body = Some(val);
+                st.exporting = true;
+                st.export_state = "rendering".into();
+                write_json(&mut stream, 202, "Accepted", &json!({ "ok": true, "state": "preparing" }));
+            } else if first.starts_with("GET /export") {
+                write_json(
+                    &mut stream,
+                    200,
+                    "OK",
+                    &json!({
+                        "state": st.export_state,
+                        "frame": 12,
+                        "frames": 120,
+                        "output": "C:\\tmp\\out.mp4",
+                        "error": null,
+                        "elapsed_ms": 1500
+                    }),
+                );
+            }
+        }
+    });
+
+    let server = spawn(EditorServerConfig {
+        preview_clients: Some(vec![PreviewClient {
+            backend: "flashback".into(),
+            minecraft: "26.1.2".into(),
+            protocol: Some(775),
+            instance: "mock-fb-26.1.2".into(),
+            address: bridge_addr.to_string(),
+        }]),
+        ..api_only()
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    // Open recording
+    let open_body = serde_json::to_vec(&json!({ "path": rec_dir.path() })).unwrap();
+    assert_eq!(request_with_body(addr, "POST", "/api/replay/open", &open_body).status, 200);
+
+    // 1. Reopen unconditionally calls POST /open even though /status already reports path == wanted
+    let reopen_resp = request_with_body(addr, "POST", "/api/preview/reopen", b"{}");
+    assert_eq!(reopen_resp.status, 200);
+    assert_eq!(state.lock().unwrap().open_count, 1);
+    let reopen_resp2 = request_with_body(addr, "POST", "/api/preview/reopen", b"{}");
+    assert_eq!(reopen_resp2.status, 200);
+    assert_eq!(state.lock().unwrap().open_count, 2);
+
+    // 2. Mask GET & POST pass through 200, 400 (old bridge), 404 (no /mask)
+    let mask_payload = serde_json::to_vec(&json!({
+        "mode": "blacklist",
+        "boxes": [{ "box": [0, 64, 0, 5, 70, 5], "from_ms": 1000, "to_ms": 3000 }]
+    }))
+    .unwrap();
+    let m_post = request_with_body(addr, "POST", "/api/preview/mask", &mask_payload);
+    assert_eq!(m_post.status, 200);
+    let m_json: Value = serde_json::from_slice(&m_post.body).unwrap();
+    assert_eq!(m_json["mode"], "blacklist");
+    assert_eq!(m_json["hidden"], 42);
+
+    state.lock().unwrap().mask_status_override = Some((400, json!({ "ok": false, "error": "expected 6-int array" })));
+    let m_400 = request_with_body(addr, "POST", "/api/preview/mask", &mask_payload);
+    assert_eq!(m_400.status, 400);
+
+    state.lock().unwrap().mask_status_override = Some((404, json!({ "ok": false, "error": "not found" })));
+    let m_404 = request(addr, "GET", "/api/preview/mask", &[]);
+    assert_eq!(m_404.status, 404);
+    state.lock().unwrap().mask_status_override = None;
+
+    // 3. Save with mask persists mcreplay/mask.json into the archive and returns summary.mask
+    let save_body = serde_json::to_vec(&json!({
+        "edits": {
+            "mask": {
+                "mode": "whitelist",
+                "boxes": [{
+                    "id": "box-1",
+                    "name": "Stage",
+                    "min": [1, 64, 2],
+                    "max": [8, 72, 9],
+                    "from_ms": 500,
+                    "to_ms": null,
+                    "enabled": true
+                }]
+            }
+        }
+    }))
+    .unwrap();
+    let save_resp = request_with_body(addr, "POST", "/api/replay/save", &save_body);
+    assert_eq!(save_resp.status, 200);
+    let save_json: Value = serde_json::from_slice(&save_resp.body).unwrap();
+    assert_eq!(save_json["summary"]["mask"]["mode"], "whitelist");
+    assert_eq!(save_json["summary"]["mask"]["boxes"][0]["name"], "Stage");
+
+    // 4. Export lifecycle: POST /export -> 202, GET /export -> 200, frame/mask/reopen -> 409, cancel -> 200
+    let export_body = serde_json::to_vec(&json!({
+        "output": "C:\\tmp\\out.mp4",
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "start_ms": 0,
+        "end_ms": 2000
+    }))
+    .unwrap();
+    let exp_start = request_with_body(addr, "POST", "/api/preview/export", &export_body);
+    assert_eq!(exp_start.status, 202);
+
+    let exp_status = request(addr, "GET", "/api/preview/export", &[]);
+    assert_eq!(exp_status.status, 200);
+    let exp_json: Value = serde_json::from_slice(&exp_status.body).unwrap();
+    assert_eq!(exp_json["state"], "rendering");
+    assert_eq!(exp_json["frame"], 12);
+
+    // While exporting, mask POST, reopen, and frame return 409
+    assert_eq!(request_with_body(addr, "POST", "/api/preview/mask", &mask_payload).status, 409);
+    assert_eq!(request_with_body(addr, "POST", "/api/preview/reopen", b"{}").status, 409);
+    let frame_body = serde_json::to_vec(&json!({
+        "replay_ms": 0,
+        "position": [0.0, 80.0, 0.0],
+        "forward": [0.0, 0.0, -1.0],
+        "roll_deg": 0.0,
+        "fov_deg": 70.0,
+        "width": 320,
+        "height": 180
+    }))
+    .unwrap();
+    assert_eq!(request_with_body(addr, "POST", "/api/replay/frame", &frame_body).status, 409);
+
+    // Cancel clears exporting state
+    let cancel = request_with_body(addr, "POST", "/api/preview/export/cancel", b"{}");
+    assert_eq!(cancel.status, 200);
+    let exp_after = request(addr, "GET", "/api/preview/export", &[]);
+    let exp_after_json: Value = serde_json::from_slice(&exp_after.body).unwrap();
+    assert_eq!(exp_after_json["state"], "cancelled");
+
+    stop.store(true, Ordering::Release);
+    let _ = TcpStream::connect_timeout(&bridge_addr, Duration::from_millis(100));
+    let _ = bridge_thread.join();
+}
+
+#[test]
+fn save_closes_and_reopens_preview_client_and_handles_409_and_404_cleanly() {
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mcpr_path = dir.path().join("clip.mcpr");
+    {
+        let mut zip = ZipWriter::new(fs::File::create(&mcpr_path).unwrap());
+        let opts = SimpleFileOptions::default();
+        zip.start_file("metaData.json", opts).unwrap();
+        zip.write_all(
+            br#"{"fileFormat":"MCPR","fileFormatVersion":14,"protocol":763,"duration":5000,"mcversion":"1.20.1"}"#,
+        )
+        .unwrap();
+        zip.start_file("recording.tmcpr", opts).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let canonical_mcpr = fs::canonicalize(&mcpr_path)
+        .unwrap()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\");
+
+    #[derive(Default)]
+    struct LockBridgeState {
+        replay_open: bool,
+        close_mode: u16, // 200 = close & release, 409 = exporting conflict, 404 = old bridge
+        close_calls: usize,
+        open_calls: usize,
+        held_file: Option<fs::File>,
+    }
+
+    let lock_file = |p: &std::path::Path| -> fs::File {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ: lets save read zip, blocks delete/rename!
+                .open(p)
+                .unwrap()
+        }
+        #[cfg(not(windows))]
+        {
+            fs::File::open(p).unwrap()
+        }
+    };
+
+    let state = Arc::new(Mutex::new(LockBridgeState {
+        replay_open: true,
+        close_mode: 200,
+        close_calls: 0,
+        open_calls: 0,
+        held_file: Some(lock_file(&mcpr_path)),
+    }));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bridge_addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let state_bg = Arc::clone(&state);
+    let path_bg = canonical_mcpr.clone();
+    let mcpr_bg = mcpr_path.clone();
+
+    let bridge_thread = thread::spawn(move || {
+        for stream in listener.incoming() {
+            if stop_bg.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(mut stream) = stream else { break };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut header_end = None;
+            let mut content_length = 0usize;
+            while let Ok(n) = stream.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let head_str = String::from_utf8_lossy(&raw[..pos]);
+                    for line in head_str.lines().skip(1) {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(end) = header_end
+                    && raw.len() >= end + content_length
+                {
+                    break;
+                }
+            }
+            let end = header_end.unwrap_or(raw.len());
+            let head = String::from_utf8_lossy(&raw[..end]);
+            let first = head.lines().next().unwrap_or("");
+            let mut st = state_bg.lock().unwrap();
+            let write_json = |stream: &mut TcpStream, code: u16, reason: &str, val: &Value| {
+                let bytes = serde_json::to_vec(val).unwrap();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = stream.write_all(&bytes);
+            };
+            if first.starts_with("GET /status") {
+                write_json(
+                    &mut stream,
+                    200,
+                    "OK",
+                    &json!({
+                        "ok": true,
+                        "backend": "replaymod",
+                        "minecraft": "1.20.1",
+                        "protocol": 763,
+                        "ready": true,
+                        "replay_open": st.replay_open,
+                        "path": path_bg,
+                    }),
+                );
+            } else if first.starts_with("POST /close") {
+                st.close_calls += 1;
+                match st.close_mode {
+                    200 => {
+                        st.held_file = None;
+                        st.replay_open = false;
+                        write_json(&mut stream, 200, "OK", &json!({ "ok": true, "closed": true }));
+                    }
+                    409 => {
+                        write_json(
+                            &mut stream,
+                            409,
+                            "Conflict",
+                            &json!({ "ok": false, "error": "export in progress" }),
+                        );
+                    }
+                    _ => {
+                        write_json(
+                            &mut stream,
+                            404,
+                            "Not Found",
+                            &json!({ "ok": false, "error": "not found" }),
+                        );
+                    }
+                }
+            } else if first.starts_with("POST /open") {
+                st.open_calls += 1;
+                st.held_file = Some(lock_file(&mcpr_bg));
+                st.replay_open = true;
+                write_json(&mut stream, 200, "OK", &json!({ "ok": true }));
+            }
+        }
+    });
+
+    let server = spawn(EditorServerConfig {
+        preview_clients: Some(vec![PreviewClient {
+            backend: "replaymod".into(),
+            minecraft: "1.20.1".into(),
+            protocol: Some(763),
+            instance: "mock-rm-1.20.1".into(),
+            address: bridge_addr.to_string(),
+        }]),
+        ..api_only()
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    let open_body = serde_json::to_vec(&json!({ "path": mcpr_path })).unwrap();
+    assert_eq!(request_with_body(addr, "POST", "/api/replay/open", &open_body).status, 200);
+
+    // 1. Bridge supports POST /close -> closes, saves in place despite Windows file lock, reopens once
+    let save_body = serde_json::to_vec(&json!({
+        "edits": { "rename": "Saved Cleanly" }
+    }))
+    .unwrap();
+    let save_resp = request_with_body(addr, "POST", "/api/replay/save", &save_body);
+    assert_eq!(save_resp.status, 200, "save failed: {}", String::from_utf8_lossy(&save_resp.body));
+    let save_json: Value = serde_json::from_slice(&save_resp.body).unwrap();
+    assert_eq!(save_json["bridge_reopened"], true);
+    assert_eq!(save_json["summary"]["server_name"], "Saved Cleanly");
+    {
+        let st = state.lock().unwrap();
+        assert_eq!(st.close_calls, 1);
+        assert_eq!(st.open_calls, 1);
+        assert!(st.replay_open);
+    }
+
+    // 2. Bridge returns 409 on POST /close (exporting) -> save returns 409 cleanly
+    state.lock().unwrap().close_mode = 409;
+    let save_409 = request_with_body(addr, "POST", "/api/replay/save", &save_body);
+    assert_eq!(save_409.status, 409);
+
+    // 3. Old bridge returns 404 on POST /close while holding lock on Windows -> clear error & no leftover .tmp
+    #[cfg(windows)]
+    {
+        state.lock().unwrap().close_mode = 404;
+        let save_404 = request_with_body(addr, "POST", "/api/replay/save", &save_body);
+        assert_eq!(save_404.status, 400);
+        let err_json: Value = serde_json::from_slice(&save_404.body).unwrap();
+        let err_msg = err_json["error"].as_str().unwrap_or("");
+        assert!(
+            err_msg.contains("POST /close") && err_msg.contains("404"),
+            "expected clear cause message, got: {err_msg}"
+        );
+        let leftover_tmps: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "leftover tmp files: {leftover_tmps:?}");
+    }
+
+    state.lock().unwrap().held_file = None;
+    stop.store(true, Ordering::Release);
+    let _ = TcpStream::connect_timeout(&bridge_addr, Duration::from_millis(100));
+    let _ = bridge_thread.join();
+}
+
+#[test]
+fn save_blocks_concurrent_frame_and_reopen_from_relocking_file() {
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mcpr_path = dir.path().join("concurrent.mcpr");
+    {
+        let mut zip = ZipWriter::new(fs::File::create(&mcpr_path).unwrap());
+        let opts = SimpleFileOptions::default();
+        zip.start_file("metaData.json", opts).unwrap();
+        zip.write_all(
+            br#"{"fileFormat":"MCPR","fileFormatVersion":14,"protocol":763,"duration":5000,"mcversion":"1.20.1"}"#,
+        )
+        .unwrap();
+        zip.start_file("recording.tmcpr", opts).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let canonical_mcpr = fs::canonicalize(&mcpr_path)
+        .unwrap_or_else(|_| mcpr_path.clone())
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\");
+
+    let (close_entered_tx, close_entered_rx) = mpsc::channel::<()>();
+    let (allow_close_tx, allow_close_rx) = mpsc::channel::<()>();
+    let allow_close_rx = Arc::new(Mutex::new(allow_close_rx));
+
+    struct ConcurrentBridgeState {
+        replay_open: bool,
+        close_calls: usize,
+        open_calls: usize,
+        frame_calls: usize,
+    }
+    let state = Arc::new(Mutex::new(ConcurrentBridgeState {
+        replay_open: true,
+        close_calls: 0,
+        open_calls: 0,
+        frame_calls: 0,
+    }));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bridge_addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let state_bg = Arc::clone(&state);
+    let path_bg = canonical_mcpr.clone();
+
+    let bridge_thread = thread::spawn(move || {
+        let mut workers = Vec::new();
+        for stream in listener.incoming() {
+            if stop_bg.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(mut stream) = stream else { break };
+            let state_w = Arc::clone(&state_bg);
+            let path_w = path_bg.clone();
+            let close_entered = close_entered_tx.clone();
+            let allow_close = Arc::clone(&allow_close_rx);
+            workers.push(thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_length = 0usize;
+                while let Ok(n) = stream.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let head_str = String::from_utf8_lossy(&raw[..pos]);
+                        for line in head_str.lines().skip(1) {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.trim().eq_ignore_ascii_case("content-length")
+                            {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_length
+                    {
+                        break;
+                    }
+                }
+                let end = header_end.unwrap_or(raw.len());
+                let head = String::from_utf8_lossy(&raw[..end]);
+                let first = head.lines().next().unwrap_or("");
+                let write_json = |stream: &mut TcpStream, code: u16, reason: &str, val: &Value| {
+                    let bytes = serde_json::to_vec(val).unwrap();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(&bytes);
+                };
+                if first.starts_with("GET /status") {
+                    let open = state_w.lock().unwrap().replay_open;
+                    write_json(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &json!({
+                            "ok": true,
+                            "backend": "replaymod",
+                            "minecraft": "1.20.1",
+                            "protocol": 763,
+                            "ready": true,
+                            "replay_open": open,
+                            "path": path_w,
+                        }),
+                    );
+                } else if first.starts_with("POST /close") {
+                    {
+                        let mut st = state_w.lock().unwrap();
+                        st.close_calls += 1;
+                        st.replay_open = false;
+                    }
+                    let _ = close_entered.send(());
+                    let _ = allow_close
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5));
+                    write_json(&mut stream, 200, "OK", &json!({ "ok": true, "closed": true }));
+                } else if first.starts_with("POST /open") {
+                    let mut st = state_w.lock().unwrap();
+                    st.open_calls += 1;
+                    st.replay_open = true;
+                    write_json(&mut stream, 200, "OK", &json!({ "ok": true }));
+                } else if first.starts_with("POST /frame") {
+                    state_w.lock().unwrap().frame_calls += 1;
+                    let bmp = b"BMmockbmp";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bmp.len()
+                    );
+                    let _ = stream.write_all(bmp);
+                }
+            }));
+        }
+        for w in workers {
+            let _ = w.join();
+        }
+    });
+
+    let server = spawn(EditorServerConfig {
+        preview_clients: Some(vec![PreviewClient {
+            backend: "replaymod".into(),
+            minecraft: "1.20.1".into(),
+            protocol: Some(763),
+            instance: "mock-rm-1.20.1".into(),
+            address: bridge_addr.to_string(),
+        }]),
+        ..api_only()
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    let open_body = serde_json::to_vec(&json!({ "path": mcpr_path })).unwrap();
+    assert_eq!(request_with_body(addr, "POST", "/api/replay/open", &open_body).status, 200);
+
+    // Kick off save in background; pause inside bridge POST /close while bridge_save_lock is write-locked.
+    let save_thread = thread::spawn(move || {
+        let save_body = serde_json::to_vec(&json!({
+            "edits": { "rename": "Saved Without Race" }
+        }))
+        .unwrap();
+        request_with_body(addr, "POST", "/api/replay/save", &save_body)
+    });
+
+    close_entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("save must call POST /close on bridge");
+
+    // While save is in progress:
+    // 1. POST /api/replay/frame returns 503 { saving: true } immediately without calling /open or /frame.
+    let frame_body = serde_json::to_vec(&json!({
+        "replay_ms": 1000,
+        "position": [0.0, 64.0, 0.0],
+        "forward": [0.0, 0.0, 1.0],
+        "fov_deg": 70.0
+    }))
+    .unwrap();
+    let frame_resp = request_with_body(addr, "POST", "/api/replay/frame", &frame_body);
+    assert_eq!(frame_resp.status, 503);
+    let frame_json: Value = serde_json::from_slice(&frame_resp.body).unwrap();
+    assert_eq!(frame_json["saving"], true);
+
+    // 2. POST /api/preview/reopen returns 409 { saving: true } without calling /open.
+    let reopen_resp = request_with_body(addr, "POST", "/api/preview/reopen", b"{}");
+    assert_eq!(reopen_resp.status, 409);
+    let reopen_json: Value = serde_json::from_slice(&reopen_resp.body).unwrap();
+    assert_eq!(reopen_json["saving"], true);
+
+    // 3. GET /api/preview/status remains non-blocking and returns 200.
+    let status_resp = request(addr, "GET", "/api/preview/status", &[]);
+    assert_eq!(status_resp.status, 200);
+
+    // Let save finish and verify clean reopen with zero stray bridge /open or /frame calls.
+    allow_close_tx.send(()).unwrap();
+    let save_resp = save_thread.join().unwrap();
+    assert_eq!(save_resp.status, 200, "save failed: {}", String::from_utf8_lossy(&save_resp.body));
+    let save_json: Value = serde_json::from_slice(&save_resp.body).unwrap();
+    assert_eq!(save_json["bridge_reopened"], true);
+    {
+        let st = state.lock().unwrap();
+        assert_eq!(st.close_calls, 1);
+        assert_eq!(st.open_calls, 1);
+        assert_eq!(st.frame_calls, 0);
+    }
+
+    stop.store(true, Ordering::Release);
+    let _ = TcpStream::connect_timeout(&bridge_addr, Duration::from_millis(100));
+    let _ = bridge_thread.join();
+}

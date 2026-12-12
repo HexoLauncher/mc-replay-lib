@@ -485,6 +485,7 @@ pub fn spawn(mut config: EditorServerConfig) -> io::Result<EditorServerHandle> {
         config,
         session: RwLock::new(session),
         bridge_opened,
+        bridge_save_lock: RwLock::new(()),
         preview: preview.clone(),
         shutdown: Arc::clone(&shutdown),
     });
@@ -504,6 +505,9 @@ struct ServerState {
     /// Only locked briefly to clone or swap the `Arc<EditorSession>`, never during computation or I/O.
     session: RwLock<Option<Arc<EditorSession>>>,
     bridge_opened: Arc<Mutex<Option<String>>>,
+    /// Write-locked across `POST /api/replay/save` (close -> overwrite -> reopen) so concurrent
+    /// preview frame/reopen requests cannot re-open the archive on the bridge mid-save.
+    bridge_save_lock: RwLock<()>,
     preview: PreviewRegistry,
     shutdown: Arc<ShutdownState>,
 }
@@ -858,12 +862,13 @@ fn handle_api(
                 }
             };
             match client_bridge_frame(client, &recording, &rec_path, &bridge_body, server)? {
-                Some((mime, bytes, headers)) => Ok(ApiReply::Binary {
+                BridgeFrameReply::Frame(mime, bytes, headers) => Ok(ApiReply::Binary {
                     mime,
                     bytes,
                     headers,
                 }),
-                None => {
+                BridgeFrameReply::StatusJson(code, val) => Ok(ApiReply::StatusJson(code, val)),
+                BridgeFrameReply::Unreachable => {
                     server.preview.notify_need(&recording);
                     if let Some(progress) = server.preview.starting_message(&need) {
                         return Ok(ApiReply::StatusJson(
@@ -883,6 +888,26 @@ fn handle_api(
                 }
             }
         }
+        ("GET", "/api/preview/mask") => {
+            proxy_bridge_json(server, "GET", "/mask", b"", Duration::from_secs(10))
+        }
+        ("POST", "/api/preview/mask") => {
+            proxy_bridge_json(server, "POST", "/mask", &req.body, Duration::from_secs(10))
+        }
+        ("GET", "/api/preview/export") => {
+            proxy_bridge_json(server, "GET", "/export", b"", Duration::from_secs(10))
+        }
+        ("POST", "/api/preview/export") => {
+            proxy_bridge_json(server, "POST", "/export", &req.body, Duration::from_secs(30))
+        }
+        ("POST", "/api/preview/export/cancel") => proxy_bridge_json(
+            server,
+            "POST",
+            "/export/cancel",
+            b"",
+            Duration::from_secs(10),
+        ),
+        ("POST", "/api/preview/reopen") => proxy_bridge_reopen(server),
         ("GET", "/api/preview/status") => {
             // Cheap probe for the UI badge; never opens a recording. Probes the client
             // the open recording routes to (the first configured one when none is open).
@@ -1240,9 +1265,32 @@ fn handle_api(
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
                 .map(Path::new);
-            let (saved, refreshed) = session
-                .save_to_path_shared(out_ref, &payload.edits)
-                .map_err(|e| e.to_string())?;
+            let target_path = out_ref.unwrap_or_else(|| session.path());
+            let _bridge_save_guard = server
+                .bridge_save_lock
+                .write()
+                .map_err(|_| "bridge save lock poisoned")?;
+            let bridge_guard = match prepare_bridge_for_save(server, &session, target_path) {
+                Ok(guard) => guard,
+                Err(reply) => return Ok(reply),
+            };
+            let save_result = session.save_to_path_shared(out_ref, &payload.edits);
+            let (saved, refreshed) = match save_result {
+                Ok(ok) => ok,
+                Err(err) => {
+                    if let SaveBridgeGuard::Closed { client, reopen_path } = bridge_guard {
+                        let _ = reopen_bridge_after_save(server, &client, &reopen_path);
+                    } else if let SaveBridgeGuard::CloseUnsupported { client } = bridge_guard
+                        && is_file_lock_error(&err)
+                    {
+                        return Err(format!(
+                            "無法覆寫錄影檔：預覽客戶端（{} {}）正開啟此檔案且不支援自動釋放檔案控制權（POST /close 回傳 404）。請更新 mc-replay-bridge 或先關閉預覽客戶端後再儲存。（{err}）",
+                            client.minecraft, client.address
+                        ));
+                    }
+                    return Err(err.to_string());
+                }
+            };
             let active = refreshed.map(Arc::new);
             let summary = active
                 .as_deref()
@@ -1261,10 +1309,20 @@ fn handle_api(
                     *guard = Some(new_session);
                 }
             }
+            if let Ok(mut opened) = server.bridge_opened.lock() {
+                *opened = None;
+            }
+            let bridge_reopened = match bridge_guard {
+                SaveBridgeGuard::Closed { client, reopen_path } => {
+                    reopen_bridge_after_save(server, &client, &reopen_path)
+                }
+                _ => false,
+            };
             Ok(ApiReply::Json(json!({
                 "ok": true,
                 "saved_path": saved.archive.to_string_lossy(),
                 "flashback_editor_state": saved.flashback_editor_state.map(|p| p.to_string_lossy().into_owned()),
+                "bridge_reopened": bridge_reopened,
                 "summary": summary,
             })))
         }
@@ -1377,7 +1435,345 @@ fn bridge_error(status: u16, body: &[u8]) -> String {
     format!("Minecraft 客戶端預覽失敗（HTTP {status}）：{message}")
 }
 
-/// Render through the real Minecraft client the recording routes to. `Ok(None)` means
+enum BridgeFrameReply {
+    Frame(&'static str, Vec<u8>, Vec<(&'static str, String)>),
+    StatusJson(u16, Value),
+    Unreachable,
+}
+
+enum SaveBridgeGuard {
+    None,
+    Closed {
+        client: PreviewClient,
+        reopen_path: String,
+    },
+    CloseUnsupported {
+        client: PreviewClient,
+    },
+}
+
+fn is_file_lock_error(err: &crate::ReplayError) -> bool {
+    let crate::ReplayError::Io(io_err) = err else {
+        return false;
+    };
+    matches!(io_err.raw_os_error(), Some(32) | Some(33))
+        || io_err.kind() == io::ErrorKind::PermissionDenied
+}
+
+fn canonical_bridge_path(rec_path: &Path) -> String {
+    let wanted = fs::canonicalize(rec_path).unwrap_or_else(|_| rec_path.to_path_buf());
+    let wanted = wanted.to_string_lossy();
+    wanted
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&wanted)
+        .replace('/', "\\")
+}
+
+fn bridge_path_matches(raw_bridge_path: &str, wanted_canonical: &str) -> bool {
+    let normalized = raw_bridge_path
+        .trim()
+        .strip_prefix(r"\\?\")
+        .unwrap_or(raw_bridge_path.trim())
+        .replace('/', "\\");
+    if normalized.eq_ignore_ascii_case(wanted_canonical) {
+        return true;
+    }
+    canonical_bridge_path(Path::new(&normalized)).eq_ignore_ascii_case(wanted_canonical)
+}
+
+/// If the routed preview client currently holds either the source or target archive open,
+/// ask it to release the file handle via `POST /close` before overwriting on disk.
+fn prepare_bridge_for_save(
+    server: &ServerState,
+    session: &EditorSession,
+    target_path: &Path,
+) -> Result<SaveBridgeGuard, ApiReply> {
+    let recording = session.recording_version();
+    let Ok((clients, _)) = server.preview.snapshot_clients() else {
+        return Ok(SaveBridgeGuard::None);
+    };
+    let Ok(client) = preview_clients::route(&clients, &recording).cloned() else {
+        return Ok(SaveBridgeGuard::None);
+    };
+    let Ok((status_code, _, status_bytes)) = bridge_http(
+        &client.address,
+        "GET",
+        "/status",
+        b"",
+        Duration::from_millis(250),
+        Duration::from_secs(3),
+        &server.shutdown,
+    ) else {
+        return Ok(SaveBridgeGuard::None);
+    };
+    if status_code != 200 {
+        return Ok(SaveBridgeGuard::None);
+    }
+    let Ok(status) = serde_json::from_slice::<Value>(&status_bytes) else {
+        return Ok(SaveBridgeGuard::None);
+    };
+    if status["replay_open"].as_bool() != Some(true) {
+        return Ok(SaveBridgeGuard::None);
+    }
+    let Some(open_path_raw) = status["path"].as_str() else {
+        return Ok(SaveBridgeGuard::None);
+    };
+    let wanted_source = canonical_bridge_path(session.path());
+    let wanted_target = canonical_bridge_path(target_path);
+    let matches_source = bridge_path_matches(open_path_raw, &wanted_source);
+    let matches_target = bridge_path_matches(open_path_raw, &wanted_target);
+    if !matches_source && !matches_target {
+        return Ok(SaveBridgeGuard::None);
+    }
+    let reopen_path = if matches_target {
+        wanted_target
+    } else {
+        wanted_source
+    };
+    match bridge_http(
+        &client.address,
+        "POST",
+        "/close",
+        b"{}",
+        Duration::from_millis(500),
+        Duration::from_secs(15),
+        &server.shutdown,
+    ) {
+        Ok((200, _, body)) => {
+            if let Ok(mut opened) = server.bridge_opened.lock() {
+                *opened = None;
+            }
+            let closed = serde_json::from_slice::<Value>(&body)
+                .ok()
+                .and_then(|v| v["closed"].as_bool())
+                .unwrap_or(true);
+            if closed {
+                Ok(SaveBridgeGuard::Closed {
+                    client,
+                    reopen_path,
+                })
+            } else {
+                Ok(SaveBridgeGuard::None)
+            }
+        }
+        Ok((409, _, body)) => Err(ApiReply::StatusJson(409, parse_bridge_json_body(409, &body))),
+        Ok((404, _, _)) => Ok(SaveBridgeGuard::CloseUnsupported { client }),
+        _ => Ok(SaveBridgeGuard::None),
+    }
+}
+
+fn reopen_bridge_after_save(
+    server: &ServerState,
+    client: &PreviewClient,
+    reopen_path: &str,
+) -> bool {
+    let Ok(open_request) = serde_json::to_vec(&json!({ "path": reopen_path })) else {
+        return false;
+    };
+    match bridge_http(
+        &client.address,
+        "POST",
+        "/open",
+        &open_request,
+        Duration::from_secs(2),
+        Duration::from_secs(300),
+        &server.shutdown,
+    ) {
+        Ok((200, _, _)) => {
+            if let Ok(mut opened) = server.bridge_opened.lock() {
+                *opened = Some(format!("{}|{reopen_path}", client.address));
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn parse_bridge_json_body(status: u16, body: &[u8]) -> Value {
+    if let Ok(val) = serde_json::from_slice::<Value>(body) {
+        val
+    } else {
+        let text = String::from_utf8_lossy(body).trim().to_owned();
+        if (200..300).contains(&status) {
+            json!({ "ok": true, "message": text })
+        } else {
+            json!({ "ok": false, "error": if text.is_empty() { format!("HTTP {status}") } else { text } })
+        }
+    }
+}
+
+fn route_preview_client(
+    server: &ServerState,
+) -> Result<(Arc<EditorSession>, RecordingVersion, PreviewClient), ApiReply> {
+    let session = match server.require_session("尚未載入任何錄影檔") {
+        Ok(s) => s,
+        Err(msg) => return Err(ApiReply::StatusJson(400, json!({ "ok": false, "error": msg }))),
+    };
+    let recording = session.recording_version();
+    let (clients, _) = match server.preview.snapshot_clients() {
+        Ok(c) => c,
+        Err(msg) => return Err(ApiReply::StatusJson(500, json!({ "ok": false, "error": msg }))),
+    };
+    match preview_clients::route(&clients, &recording) {
+        Ok(client) => Ok((session, recording, client.clone())),
+        Err(msg) => Err(ApiReply::StatusJson(
+            503,
+            json!({ "ok": false, "unsupported": true, "error": msg }),
+        )),
+    }
+}
+
+fn proxy_bridge_json(
+    server: &ServerState,
+    method: &str,
+    bridge_path: &str,
+    body: &[u8],
+    read_timeout: Duration,
+) -> Result<ApiReply, String> {
+    let (_, _, client) = match route_preview_client(server) {
+        Ok(v) => v,
+        Err(reply) => return Ok(reply),
+    };
+    match bridge_http(
+        &client.address,
+        method,
+        bridge_path,
+        body,
+        Duration::from_millis(500),
+        read_timeout,
+        &server.shutdown,
+    ) {
+        Ok((status, _, reply_body)) => Ok(ApiReply::StatusJson(
+            status,
+            parse_bridge_json_body(status, &reply_body),
+        )),
+        Err(err) => Ok(ApiReply::StatusJson(
+            503,
+            json!({
+                "ok": false,
+                "offline": true,
+                "error": format!(
+                    "無法連線至 Minecraft {} 預覽客戶端（{}）：{err}",
+                    client.minecraft, client.address
+                ),
+            }),
+        )),
+    }
+}
+
+fn proxy_bridge_reopen(server: &ServerState) -> Result<ApiReply, String> {
+    let Ok(_bridge_read_guard) = server.bridge_save_lock.try_read() else {
+        return Ok(ApiReply::StatusJson(
+            409,
+            json!({
+                "ok": false,
+                "saving": true,
+                "error": "正在寫入錄影檔，寫入完成後會自動重新開啟預覽",
+            }),
+        ));
+    };
+    let (session, recording, client) = match route_preview_client(server) {
+        Ok(v) => v,
+        Err(reply) => return Ok(reply),
+    };
+    let rec_path = session.path().to_path_buf();
+    let wanted = canonical_bridge_path(&rec_path);
+    let addr = client.address.clone();
+
+    let (status_code, _, status_bytes) = match bridge_http(
+        &addr,
+        "GET",
+        "/status",
+        b"",
+        Duration::from_millis(500),
+        Duration::from_secs(10),
+        &server.shutdown,
+    ) {
+        Ok(r) => r,
+        Err(err) => {
+            return Ok(ApiReply::StatusJson(
+                503,
+                json!({
+                    "ok": false,
+                    "offline": true,
+                    "error": format!(
+                        "無法連線至 Minecraft {} 預覽客戶端（{addr}）：{err}",
+                        client.minecraft
+                    ),
+                }),
+            ));
+        }
+    };
+    if status_code != 200 {
+        return Ok(ApiReply::StatusJson(
+            status_code,
+            parse_bridge_json_body(status_code, &status_bytes),
+        ));
+    }
+    let status: Value = serde_json::from_slice(&status_bytes).map_err(|e| e.to_string())?;
+    let backend = status["backend"].as_str().unwrap_or("replaymod");
+    let actual_mc = status["minecraft"]
+        .as_str()
+        .unwrap_or(&client.minecraft)
+        .to_owned();
+    let actual = PreviewClient {
+        backend: backend.to_owned(),
+        minecraft: actual_mc.clone(),
+        protocol: status["protocol"]
+            .as_u64()
+            .map(|p| p as u32)
+            .or(client.protocol),
+        ..client.clone()
+    };
+    if preview_clients::route(std::slice::from_ref(&actual), &recording).is_err() {
+        return Ok(ApiReply::StatusJson(
+            400,
+            json!({
+                "ok": false,
+                "error": format!(
+                    "{addr} 上的預覽客戶端是 {} {actual_mc}，無法播放這份錄影（{}）。請檢查 preview-clients.json 中 {} 的設定",
+                    preview_clients::backend_name(backend),
+                    recording.label(),
+                    client.instance
+                ),
+            }),
+        ));
+    }
+
+    let open_request = serde_json::to_vec(&json!({ "path": wanted })).map_err(|e| e.to_string())?;
+    let (code, _, body) = match bridge_http(
+        &addr,
+        "POST",
+        "/open",
+        &open_request,
+        Duration::from_secs(2),
+        Duration::from_secs(300),
+        &server.shutdown,
+    ) {
+        Ok(r) => r,
+        Err(err) => {
+            return Ok(ApiReply::StatusJson(
+                503,
+                json!({
+                    "ok": false,
+                    "offline": true,
+                    "error": format!("Minecraft 客戶端重新開啟錄影失敗：{err}"),
+                }),
+            ));
+        }
+    };
+    if code == 200
+        && let Ok(mut opened) = server.bridge_opened.lock()
+    {
+        *opened = Some(format!("{addr}|{wanted}"));
+    }
+    Ok(ApiReply::StatusJson(
+        code,
+        parse_bridge_json_body(code, &body),
+    ))
+}
+
+/// Render through the real Minecraft client the recording routes to. `Unreachable` means
 /// that client is not reachable.
 fn client_bridge_frame(
     client: &PreviewClient,
@@ -1385,15 +1781,20 @@ fn client_bridge_frame(
     rec_path: &Path,
     body: &Value,
     server: &ServerState,
-) -> Result<Option<(&'static str, Vec<u8>, Vec<(&'static str, String)>)>, String> {
+) -> Result<BridgeFrameReply, String> {
+    let Ok(_bridge_read_guard) = server.bridge_save_lock.try_read() else {
+        return Ok(BridgeFrameReply::StatusJson(
+            503,
+            json!({
+                "ok": false,
+                "saving": true,
+                "error": "正在寫入錄影檔，寫入完成後自動恢復預覽",
+            }),
+        ));
+    };
     let started = std::time::Instant::now();
     let addr = client.address.clone();
-    let wanted = fs::canonicalize(rec_path).unwrap_or_else(|_| rec_path.to_path_buf());
-    let wanted = wanted.to_string_lossy();
-    let wanted = wanted
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&wanted)
-        .replace('/', "\\");
+    let wanted = canonical_bridge_path(rec_path);
     // Remember what the client has open so steady playback costs one request per frame.
     // Keyed by address too: each format has its own client.
     let opened = &server.bridge_opened;
@@ -1426,7 +1827,7 @@ fn client_bridge_frame(
                     || e.kind() == io::ErrorKind::TimedOut =>
             {
                 *opened.lock().map_err(|_| "bridge lock poisoned")? = None;
-                return Ok(None);
+                return Ok(BridgeFrameReply::Unreachable);
             }
             Err(e) => return Err(format!("Minecraft 客戶端預覽失敗：{e}")),
         }
@@ -1450,7 +1851,7 @@ fn client_bridge_frame(
             Duration::from_secs(10),
             &server.shutdown,
         ) else {
-            return Ok(None);
+            return Ok(BridgeFrameReply::Unreachable);
         };
         if code != 200 {
             return Err(bridge_error(code, &status));
@@ -1497,6 +1898,12 @@ fn client_bridge_frame(
                 &server.shutdown,
             )
             .map_err(|e| format!("Minecraft 客戶端開啟錄影失敗：{e}"))?;
+            if code == 409 {
+                return Ok(BridgeFrameReply::StatusJson(
+                    409,
+                    parse_bridge_json_body(409, &body),
+                ));
+            }
             if code != 200 {
                 return Err(bridge_error(code, &body));
             }
@@ -1505,6 +1912,12 @@ fn client_bridge_frame(
         reply = Some(send_frame().map_err(|e| format!("Minecraft 客戶端預覽失敗：{e}"))?);
     }
     let (code, headers, bytes) = reply.expect("frame reply");
+    if code == 409 {
+        return Ok(BridgeFrameReply::StatusJson(
+            409,
+            parse_bridge_json_body(409, &bytes),
+        ));
+    }
     if code != 200 {
         return Err(bridge_error(code, &bytes));
     }
@@ -1515,7 +1928,7 @@ fn client_bridge_frame(
             .map(|(_, v)| v.clone())
             .unwrap_or_default()
     };
-    Ok(Some((
+    Ok(BridgeFrameReply::Frame(
         frame_content_type(&header("content-type"))?,
         bytes,
         vec![
@@ -1551,7 +1964,7 @@ fn client_bridge_frame(
                     .unwrap_or_default(),
             ),
         ],
-    )))
+    ))
 }
 
 fn frame_content_type(value: &str) -> Result<&'static str, String> {
