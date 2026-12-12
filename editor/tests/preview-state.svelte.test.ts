@@ -29,8 +29,9 @@ describe('PreviewState', () => {
       },
     }, { onShaderStatus, onInvalidate });
 
-    expect(preview.badge.kind).toBe('online');
+    expect(preview.badge.kind).toBe('busy');
     expect(preview.badge.text).toBe('Minecraft 1.21.4 · 建立索引中');
+    expect(preview.badge.title).toContain('可以直接輸出');
     expect(onShaderStatus).toHaveBeenCalledWith(true, { available: true, pack: 'BSL.zip', enabled: true, in_use: true });
     expect(onInvalidate).toHaveBeenCalledTimes(1);
 
@@ -50,7 +51,8 @@ describe('PreviewState', () => {
       address: '127.0.0.1:29500',
       client: { minecraft: '1.21.4', ready: true, replay_open: true, quick_mode: true, quick_mode_pending: false },
     }, { onShaderStatus, onInvalidate });
-    expect(preview.badge.text).toBe('Minecraft 1.21.4 · 快速跳轉');
+    expect(preview.badge.kind).toBe('online');
+    expect(preview.badge.text).toBe('Minecraft 1.21.4 · 就緒');
     expect(onInvalidate).toHaveBeenCalledTimes(2);
 
     // Unsupported branch
@@ -63,7 +65,7 @@ describe('PreviewState', () => {
     }, { onShaderStatus, onInvalidate });
     expect(preview.badge).toEqual({
       kind: 'offline',
-      text: 'Minecraft 1.20.1 無預覽客戶端',
+      text: 'Minecraft 1.20.1 · 無預覽客戶端',
       title: 'unsupported version',
     });
     expect(onInvalidate).toHaveBeenCalledTimes(3);
@@ -81,7 +83,7 @@ describe('PreviewState', () => {
     preview.startPolling({ previewStatus }, ac.signal, { onShaderStatus, onInvalidate }, 4000);
     await vi.advanceTimersByTimeAsync(0);
     expect(previewStatus).toHaveBeenCalledTimes(1);
-    expect(preview.badge.text).toBe('Minecraft 1.21.4 未連線');
+    expect(preview.badge.text).toBe('Minecraft 1.21.4 · 未連線');
 
     await vi.advanceTimersByTimeAsync(4000);
     expect(previewStatus).toHaveBeenCalledTimes(2);
@@ -106,11 +108,11 @@ describe('PreviewState', () => {
 
     expect(preview.starting).toBe(true);
     expect(preview.progress).toBeNull();
-    expect(preview.badge).toEqual({
-      kind: 'busy',
-      text: 'Minecraft 26.1.2 啟動中…',
-      title: '預覽客戶端啟動中…',
-    });
+    expect(preview.badge.kind).toBe('busy');
+    expect(preview.badge.text).toBe('Minecraft 26.1.2 · 啟動中');
+    // Tooltip is a static explanation, not the progress string.
+    expect(preview.badge.title).toContain('正在啟動預覽客戶端');
+    expect(preview.body).toMatchObject({ kind: 'starting', spinner: true, title: '預覽客戶端啟動中…' });
     expect(preview.status).toEqual({
       text: '預覽客戶端啟動中…',
       kind: 'starting',
@@ -129,7 +131,8 @@ describe('PreviewState', () => {
 
     expect(preview.starting).toBe(true);
     expect(preview.progress).toBe('正在下載並載入模組…');
-    expect(preview.badge.title).toBe('正在下載並載入模組…');
+    expect(preview.badge.title).not.toContain('正在下載並載入模組');
+    expect(preview.body).toMatchObject({ kind: 'starting', spinner: true, title: '正在下載並載入模組…' });
     expect(preview.status).toEqual({
       text: '正在下載並載入模組…',
       kind: 'starting',
@@ -154,7 +157,8 @@ describe('PreviewState', () => {
     expect(preview.starting).toBe(false);
     expect(preview.progress).toBeNull();
     expect(preview.badge.kind).toBe('online');
-    expect(preview.badge.text).toBe('Minecraft 26.1.2 · Flashback');
+    expect(preview.badge.text).toBe('Minecraft 26.1.2 · 就緒');
+    expect(preview.body).toMatchObject({ kind: 'idle', spinner: false });
     expect(onShaderStatus).toHaveBeenLastCalledWith(true, undefined);
     expect(onInvalidate).toHaveBeenCalledTimes(1);
   });
@@ -183,53 +187,61 @@ describe('PreviewState', () => {
     preview.dispose();
   });
 
-  it('uses hostHint in place of standalone mc-replay-preview prompt while yielding to starting and live frames', () => {
+  it('derives one panel body, one corner chip and one caption from the preview state', () => {
     const preview = new PreviewState();
     const onShaderStatus = vi.fn();
     const onInvalidate = vi.fn();
+    const callbacks = { onShaderStatus, onInvalidate };
 
-    // Standalone default
-    expect(preview.displayStatus.text).toContain('mc-replay-preview');
+    // Nothing polled yet: offline sentence plus what to do, no raw error as the headline.
+    expect(preview.body).toMatchObject({ kind: 'offline', spinner: false, title: '尚未連線到 Minecraft 預覽客戶端' });
+    expect(preview.body?.hint).toContain('mc-replay-preview');
 
-    // Host managed hint overrides idle & offline/error prompts
+    preview.applyPollResult({ ok: true, online: false, minecraft: '1.20.1', instance: 'my-inst', address: '127.0.0.1:7879' }, callbacks);
+    preview.setStatus('Preview client offline: 無法連線 127.0.0.1:7879', 'error');
+    expect(preview.body?.hint).toContain('my-inst');
+    expect(preview.body?.detail).toBe('Preview client offline: 無法連線 127.0.0.1:7879');
+    expect(preview.body?.title).not.toContain('Preview client offline');
+    expect(preview.badge.text).toBe('Minecraft 1.20.1 · 未連線');
+    expect(preview.badge.title).toContain('127.0.0.1:7879');
+
+    // Host hint replaces the default what-to-do sentence.
     preview.setHostHint('需要安裝 Flashback 26.1.2 預覽客戶端');
-    expect(preview.displayStatus).toEqual({
-      text: '需要安裝 Flashback 26.1.2 預覽客戶端',
-      kind: '',
-    });
+    expect(preview.body?.hint).toBe('需要安裝 Flashback 26.1.2 預覽客戶端');
 
-    preview.applyPollResult({
-      ok: true,
-      online: false,
-      unsupported: true,
-      minecraft: '26.1.2',
-      error: 'preview-clients.json 沒有任何客戶端',
-    }, { onShaderStatus, onInvalidate });
-    expect(preview.badge.title).toBe('需要安裝 Flashback 26.1.2 預覽客戶端');
-    expect(preview.displayStatus.text).toBe('需要安裝 Flashback 26.1.2 預覽客戶端');
-
-    // Starting progress takes precedence over hostHint
-    preview.applyPollResult({
-      ok: true,
-      online: false,
-      starting: true,
-      progress: '正在啟動 Flashback 26.1.2…',
-      minecraft: '26.1.2',
-    }, { onShaderStatus, onInvalidate });
-    expect(preview.displayStatus).toEqual({
-      text: '正在啟動 Flashback 26.1.2…',
-      kind: 'starting',
-    });
-
-    // Live frame status takes precedence when url is present
-    preview.setImage('blob:live');
-    preview.setStatus('800×450 · 12 ms', 'ok');
-    expect(preview.displayStatus).toEqual({ text: '800×450 · 12 ms', kind: 'ok' });
-
-    // Clearing hostHint (manual mode) restores original standalone prompt
-    preview.setImage(null);
-    preview.setStatus('啟動 mc-replay-preview 實例並開啟 .mcpr 錄影後，這裡會顯示攝影機看到的真實遊戲畫面', '');
+    // Unsupported version.
     preview.setHostHint(null);
-    expect(preview.displayStatus.text).toContain('mc-replay-preview');
+    preview.applyPollResult({ ok: true, online: false, unsupported: true, minecraft: '1.8', error: 'no client' }, callbacks);
+    expect(preview.body).toMatchObject({ kind: 'unsupported', spinner: false, detail: 'no client' });
+    expect(preview.badge.text).toBe('Minecraft 1.8 · 無預覽客戶端');
+
+    // Online with no frame yet: a single spinner in the body, never in the badge.
+    preview.applyPollResult({ ok: true, online: true, address: 'a', client: { minecraft: '1.20.1', ready: true, replay_open: true } }, callbacks);
+    preview.setStatus('正在向 Minecraft 客戶端要求畫面…', 'busy');
+    expect(preview.body).toMatchObject({ kind: 'requesting', spinner: true });
+    preview.setStatus('boom', 'error');
+    expect(preview.body).toMatchObject({ kind: 'error', spinner: false, title: '無法取得預覽畫面', detail: 'boom' });
+    expect(preview.chip).toBeNull();
+    expect(preview.caption).toBeNull();
+
+    // A frame is on screen: body disappears, only caption (or one chip) remains.
+    preview.setImage('blob:live');
+    preview.setStatus('錄影 6.20s', 'ok', '解析度 800×450；本次取得畫面花了 12 ms');
+    expect(preview.body).toBeNull();
+    expect(preview.chip).toBeNull();
+    expect(preview.caption).toEqual({ text: '錄影 6.20s', detail: '解析度 800×450；本次取得畫面花了 12 ms' });
+
+    preview.setStatus('timeout', 'error');
+    expect(preview.chip).toMatchObject({ kind: 'error', spinner: false, detail: 'timeout' });
+    expect(preview.caption).toBeNull();
+
+    // Starting while an older frame is shown: one spinner chip, no body.
+    preview.applyPollResult({ ok: true, online: false, starting: true, progress: '載入模組 38%', minecraft: '1.20.1' }, callbacks);
+    expect(preview.body).toBeNull();
+    expect(preview.chip).toEqual({ kind: 'starting', spinner: true, text: '載入模組 38%' });
+
+    // Connection lost while a frame is shown.
+    preview.applyPollResult({ ok: true, online: false, minecraft: '1.20.1' }, callbacks);
+    expect(preview.chip).toMatchObject({ kind: 'offline', spinner: false });
   });
 });

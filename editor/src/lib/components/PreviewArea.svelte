@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Video from '@lucide/svelte/icons/video';
   import { getEditor } from '../state/editor-view.svelte.js';
@@ -6,12 +7,14 @@
   import { Tip } from './ui/tooltip/index.js';
 
   const editor = getEditor();
+  const preview = $derived(editor.preview);
+  const body = $derived(preview.body);
+  const chip = $derived(preview.chip);
+  const caption = $derived(preview.caption);
+  const exporting = $derived(editor.exportState.isRunning);
+  const exportPct = $derived(Math.round(editor.exportState.progress * 100));
   const badgeVariant = $derived<BadgeVariant>(
-    editor.preview.badge.kind === 'online'
-      ? 'online'
-      : editor.preview.badge.kind === 'busy'
-        ? 'busy'
-        : 'offline',
+    preview.badge.kind === 'online' ? 'online' : preview.badge.kind === 'busy' ? 'busy' : 'offline',
   );
 </script>
 
@@ -26,18 +29,16 @@
       {/snippet}
     </Tip>
     <span class="mcr:flex-1"></span>
-    <Tip text={editor.preview.badge.title || 'Minecraft 預覽客戶端'}>
+    <!-- The single state indicator of the preview client; it never spins, the panel body does. -->
+    <Tip text={preview.badge.title} side="bottom">
       {#snippet children(props)}
         <Badge
           {...props}
           data-control="previewBadge"
           variant={badgeVariant}
-          class={editor.preview.badge.kind}
+          class={preview.badge.kind}
         >
-          {#if editor.preview.starting}
-            <LoaderCircle class="mcr:h-3 mcr:w-3 mcr:animate-spin" />
-          {/if}
-          {editor.preview.badge.text}
+          {preview.badge.text}
         </Badge>
       {/snippet}
     </Tip>
@@ -48,49 +49,97 @@
       width="800"
       height="450"
       alt="Minecraft 客戶端算繪的攝影機畫面"
-      hidden={!editor.preview.url}
-      src={editor.preview.url ?? undefined}
+      hidden={!preview.url}
+      src={preview.url ?? undefined}
       class="mcr:h-full mcr:w-full mcr:object-contain"
     >
-    {#if editor.exportState.isRunning}
+
+    {#if body && !exporting}
+      <div
+        data-control="renderStatus"
+        data-state={body.kind}
+        role="status"
+        class="camera-status mcr:flex mcr:max-w-[280px] mcr:flex-col mcr:items-center mcr:gap-1.5 mcr:px-3 mcr:text-center mcr:text-xs mcr:leading-relaxed"
+      >
+        {#if body.spinner}
+          <LoaderCircle class="mcr:h-4 mcr:w-4 mcr:animate-spin mcr:text-primary" />
+        {/if}
+        <div class={body.kind === 'idle' ? 'mcr:text-muted-foreground' : 'mcr:font-medium mcr:text-foreground'}>{body.title}</div>
+        {#if body.hint}
+          <div class="mcr:text-[11px] mcr:text-muted-foreground">{body.hint}</div>
+        {/if}
+        {#if body.detail}
+          <details class="mcr:w-full mcr:text-[11px] mcr:text-muted-foreground">
+            <summary class="mcr:cursor-pointer mcr:select-none">詳細資訊</summary>
+            <p class="mcr:mt-1 mcr:break-words mcr:text-left mcr:font-mono mcr:text-[10px]">{body.detail}</p>
+          </details>
+        {/if}
+      </div>
+    {:else if chip && !exporting}
+      <Tip text={chip.detail || chip.text} side="left">
+        {#snippet children(props)}
+          <div
+            {...props}
+            data-control="renderStatus"
+            data-state={chip.kind}
+            role="status"
+            class={`camera-status mcr:absolute mcr:right-2 mcr:top-2 mcr:inline-flex mcr:max-w-[85%] mcr:items-center mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:px-2 mcr:py-1 mcr:text-[11px] mcr:backdrop-blur-sm ${
+              chip.kind === 'error'
+                ? 'mcr:border-destructive/60 mcr:bg-destructive/20 mcr:text-destructive'
+                : chip.kind === 'starting'
+                  ? 'mcr:border-[#785c2d] mcr:bg-[#46361c]/90 mcr:text-[#ffd98f]'
+                  : 'mcr:border-border mcr:bg-popover/90 mcr:text-muted-foreground'
+            }`}
+          >
+            {#if chip.spinner}
+              <LoaderCircle class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:animate-spin" />
+            {:else if chip.kind === 'error'}
+              <AlertTriangle class="mcr:h-3 mcr:w-3 mcr:shrink-0" />
+            {/if}
+            <span class="mcr:truncate">{chip.text}</span>
+          </div>
+        {/snippet}
+      </Tip>
+    {/if}
+
+    {#if caption && !exporting}
+      <Tip text={caption.detail || caption.text} side="top">
+        {#snippet children(props)}
+          <div
+            {...props}
+            data-control="renderCaption"
+            class="camera-caption mcr:absolute mcr:bottom-1.5 mcr:left-2 mcr:rounded-sm mcr:bg-[#120d0f]/70 mcr:px-1.5 mcr:py-0.5 mcr:font-mono mcr:text-[11px] mcr:text-foreground"
+          >
+            {caption.text}
+          </div>
+        {/snippet}
+      </Tip>
+    {/if}
+
+    {#if exporting}
       <div
         data-control="previewExportOverlay"
-        class="mcr:absolute mcr:inset-0 mcr:flex mcr:flex-col mcr:items-center mcr:justify-center mcr:gap-2 mcr:bg-[#120d0f]/75 mcr:p-3 mcr:text-center mcr:backdrop-blur-[2px]"
+        class="mcr:absolute mcr:inset-0 mcr:flex mcr:flex-col mcr:items-center mcr:justify-center mcr:gap-2.5 mcr:bg-[#120d0f]/80 mcr:p-4 mcr:text-center mcr:backdrop-blur-[2px]"
       >
-        <LoaderCircle class="mcr:h-5 mcr:w-5 mcr:animate-spin mcr:text-primary" />
-        <div class="mcr:text-xs mcr:font-semibold mcr:text-foreground">
-          {editor.exportState.phaseLabel}
-        </div>
-        <div class="mcr:font-mono mcr:text-[11px] mcr:text-muted-foreground">
-          影格 {editor.exportState.job.frame} / {editor.exportState.job.frames || '…'}
+        <div class="mcr:text-xs mcr:font-semibold mcr:text-foreground">輸出影片中，預覽暫停</div>
+        <div
+          role="progressbar"
+          aria-label="影片輸出進度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={exportPct}
+          class="mcr:h-1 mcr:w-40 mcr:max-w-full mcr:overflow-hidden mcr:rounded-full mcr:bg-border"
+        >
+          <div class="mcr:h-full mcr:bg-primary mcr:transition-all mcr:duration-300" style={`width: ${Math.max(3, exportPct)}%`}></div>
         </div>
         <button
           type="button"
-          class="mcr:mt-0.5 mcr:cursor-pointer mcr:rounded-sm mcr:border mcr:border-border-strong mcr:bg-popover mcr:px-2.5 mcr:py-1 mcr:text-[11px] mcr:text-foreground mcr:hover:bg-card"
+          class="mcr:cursor-pointer mcr:rounded-sm mcr:border mcr:border-border-strong mcr:bg-popover mcr:px-2.5 mcr:py-1 mcr:text-[11px] mcr:text-foreground mcr:hover:bg-card"
           onclick={() => { editor.exportState.dialogOpen = true; }}
         >
           查看輸出進度
         </button>
       </div>
     {/if}
-    <div
-      data-control="renderStatus"
-      class={`camera-status mcr:pointer-events-none mcr:text-xs ${
-        editor.preview.url
-          ? 'mcr:absolute mcr:inset-x-0 mcr:bottom-0 mcr:truncate mcr:bg-gradient-to-t mcr:from-[#120d0f]/80 mcr:to-transparent mcr:px-2.5 mcr:pb-1.5 mcr:pt-4 mcr:text-left mcr:text-foreground'
-          : 'mcr:max-w-[260px] mcr:px-3 mcr:text-center mcr:leading-relaxed mcr:text-muted-foreground'
-      } ${editor.preview.displayStatus.kind === 'error' ? 'mcr:text-destructive' : ''}`}
-      role="status"
-      data-state={editor.preview.displayStatus.kind}
-    >
-      {#if editor.preview.displayStatus.kind === 'starting' && !editor.preview.url}
-        <span class="mcr:inline-flex mcr:items-center mcr:justify-center mcr:gap-1.5">
-          <LoaderCircle class="mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:animate-spin" />
-          <span>{editor.preview.displayStatus.text}</span>
-        </span>
-      {:else}
-        {editor.preview.displayStatus.text}
-      {/if}
-    </div>
   </div>
 </section>

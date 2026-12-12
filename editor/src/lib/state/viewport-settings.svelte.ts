@@ -25,13 +25,15 @@ export class ViewportSettings {
   distance = $state(16);
   fog = $state(false);
   shaders = $state(true);
-  shadersDisabled = $state(false);
+  shadersDisabled = $state(true);
   showTerrain = $state(true);
   showEntities = $state(true);
   showGizmo = $state(true);
   showMasks = $state(true);
   terrainInfo = $state('尚未載入地形');
-  shaderInfo = $state('尚未連線到 Minecraft');
+  shaderInfo = $state('');
+  /** Why the 光影 checkbox is disabled when the preview client is not connected ('' otherwise). */
+  shadersDisabledReason = $state('尚未連線到 Minecraft，連線後才能使用光影');
 
   readonly isRendered = $derived(this.shading === 'rendered');
 
@@ -106,9 +108,12 @@ export class ViewportSettings {
 
   applyShaderStatus(online: boolean, shaders?: NonNullable<PreviewStatus['client']>['shaders']) {
     if (!online) {
-      this.shaderInfo = '尚未連線到 Minecraft';
+      this.shadersDisabled = true;
+      this.shadersDisabledReason = '尚未連線到 Minecraft，連線後才能使用光影';
+      this.shaderInfo = '';
       return;
     }
+    this.shadersDisabledReason = '';
     if (!shaders?.available) {
       this.shadersDisabled = true;
       this.shaderInfo = '預覽客戶端沒有安裝 Iris，無法使用光影';

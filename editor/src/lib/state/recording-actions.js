@@ -31,7 +31,7 @@ export function createRecordingActions(context) {
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
-    status(`正在上傳並解析 ${file.name}…`);
+    const done = view.beginOperation(`正在上傳並解析 ${file.name}…`);
     try {
       const buf = await file.arrayBuffer();
       signal.throwIfAborted();
@@ -41,6 +41,8 @@ export function createRecordingActions(context) {
       status(`已載入 ${json.summary.format === 'flashback' ? 'Flashback' : 'ReplayMod'} 錄影：${file.name}`);
     } catch (err) {
       status(`解析錄影失敗：${err.message}`);
+    } finally {
+      done();
     }
   };
 
@@ -61,7 +63,7 @@ export function createRecordingActions(context) {
     const path = view.localPath.trim();
     if (!path) return;
     view.pathDialogOpen = false;
-    status(`正在開啟 ${path}…`);
+    const done = view.beginOperation(`正在開啟 ${path}…`);
     try {
       const json = await backend.openReplay(path, signal);
       signal.throwIfAborted();
@@ -69,6 +71,8 @@ export function createRecordingActions(context) {
       status(`已開啟錄影：${json.summary.file_name}`);
     } catch (err) {
       status(`開啟失敗：${err.message}`);
+    } finally {
+      done();
     }
   };
 
@@ -191,13 +195,14 @@ export function createRecordingActions(context) {
 
   const submitArchiveForm = async event => {
     event.preventDefault();
+    let done = null;
     try {
       const edits = buildArchiveEditsPayload();
       const outputPath = view.archive.outputPath.trim() || null;
       const savedState = edits.camera_track ? view.cameraDocument.stateId : null;
       const savedMaskState = edits.mask ? view.maskDocument.stateId : null;
       view.archiveDialogOpen = false;
-      status('正在寫入錄影檔…');
+      done = view.beginOperation('正在寫入錄影檔…');
       const json = await backend.saveReplay(outputPath, edits, signal);
       signal.throwIfAborted();
       if (savedState !== null) view.cameraDocument.markSaved(savedState);
@@ -208,16 +213,19 @@ export function createRecordingActions(context) {
         : `已成功寫入：${json.saved_path}`);
     } catch (err) {
       status(`寫回失敗：${err.message}`);
+    } finally {
+      done?.();
     }
   };
 
   const downloadArchive = async () => {
+    let done = null;
     try {
       const edits = buildArchiveEditsPayload();
       const savedState = edits.camera_track ? view.cameraDocument.stateId : null;
       const savedMaskState = edits.mask ? view.maskDocument.stateId : null;
       view.archiveDialogOpen = false;
-      status('正在打包錄影壓縮檔…');
+      done = view.beginOperation('正在打包錄影壓縮檔…');
       const res = await backend.downloadReplay(edits, signal);
       const disp = res.headers.get('Content-Disposition') || '';
       const match = disp.match(/filename="([^"]+)"/);
@@ -230,6 +238,8 @@ export function createRecordingActions(context) {
       status(`已下載修改後的錄影檔：${fileName}`);
     } catch (err) {
       status(`下載錄影檔失敗：${err.message}`);
+    } finally {
+      done?.();
     }
   };
 

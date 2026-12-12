@@ -22,6 +22,7 @@ import { ExportState } from './export-state.svelte.js';
 import { FollowSettings } from './follow-settings.svelte.js';
 import { MaskDocument } from './mask-document.svelte.js';
 import { Playback } from './playback.svelte.js';
+import { StatusState } from './status-state.svelte.js';
 import { PreviewState } from './preview-state.svelte.js';
 import type { createRecordingActions } from './recording-actions.js';
 import { ReplayData } from './replay-data.svelte.js';
@@ -86,8 +87,8 @@ export class EditorView {
   readonly follow: FollowSettings;
   readonly viewport = new ViewportSettings();
   readonly preview = new PreviewState();
+  readonly statusLine = new StatusState();
 
-  status = $state('準備就緒');
   snap = $state(true);
   selectionKind = $state<'keyframe' | 'mask'>('keyframe');
   exportFormat = $state<'free_camera' | 'replaymod_timelines' | 'replaymod_markers' | 'flashback_editor'>('free_camera');
@@ -154,9 +155,10 @@ export class EditorView {
       outputClock: clock(this.playback.playhead),
       replayClock: clock(repMs),
       overrun: Boolean(summary && repMs > summary.duration_ms),
-      replayClockSub: summary
-        ? `錄影 (${Math.round(repMs / 50)}t / ${(summary.duration_ms / 1000).toFixed(1)}s)`
-        : `錄影時間 (${Math.round(repMs / 50)}t)`,
+      replayClockSub: '錄影',
+      replayClockTip: summary
+        ? `此時鏡頭對應的錄影時間（${Math.round(repMs / 50)}t / ${(summary.duration_ms / 1000).toFixed(1)}s）${repMs > summary.duration_ms ? '，已超出錄影長度' : ''}`
+        : `此時鏡頭對應的錄影時間（${Math.round(repMs / 50)}t）`,
       keySummary: `${this.cameraDocument.track.keyframes.length} 個關鍵影格 · 總長 ${(this.cameraDocument.duration / 1000).toFixed(1)}s`,
       replaySummary: `來源 ${(this.replayDuration / 1000).toFixed(1)}s · 標記 ${this.replayData.markers.length}`,
       playing: this.playback.playing,
@@ -294,9 +296,19 @@ export class EditorView {
     this.previewRefreshEpoch++;
   }
 
+  /** Current transient status message ('' when none is shown). */
+  get status() {
+    return this.statusLine.message;
+  }
+
+  /** Shows a pending long-running operation in the status bar until the returned function is called. */
+  beginOperation(text: string) {
+    return this.statusLine.begin(text);
+  }
+
   #status(message: string) {
     if (this.#runtime) this.#runtime.status(message);
-    else this.status = message;
+    else this.statusLine.post(message);
   }
 
   commitTrack(before: CameraTrack | null | undefined, label = '路徑已修改 · 尚未儲存') {

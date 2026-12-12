@@ -70,19 +70,12 @@
             class="mcr:relative mcr:h-8 mcr:w-8 mcr:p-0 mcr:data-[state=active]:bg-primary-soft mcr:data-[state=active]:text-primary mcr:data-[state=active]:shadow-[inset_2px_0_0_var(--mcr-primary)]"
           >
             <List class="mcr:h-4 mcr:w-4" />
-            <span
-              data-control="contextCount"
-              hidden={!editor.replayData.contextCount}
-              class="mcr:absolute mcr:-right-0.5 mcr:-top-0.5 mcr:min-w-[14px] mcr:rounded-full mcr:bg-primary mcr:px-1 mcr:text-center mcr:font-mono mcr:text-[9px] mcr:font-bold mcr:leading-[14px] mcr:text-primary-foreground"
-            >
-              {editor.replayData.contextCount}
-            </span>
           </TabsTrigger>
         </span>
       {/snippet}
     </Tip>
 
-    <Tip text="方塊遮罩" side="left">
+    <Tip text={editor.maskDocument.enabledCount > 0 ? `方塊遮罩（已啟用 ${editor.maskDocument.enabledCount} 個遮罩盒）` : '方塊遮罩'} side="left">
       {#snippet children(props)}
         <span {...props} class="mcr:inline-flex">
           <TabsTrigger
@@ -93,13 +86,12 @@
             class="mcr:relative mcr:h-8 mcr:w-8 mcr:p-0 mcr:data-[state=active]:bg-primary-soft mcr:data-[state=active]:text-primary mcr:data-[state=active]:shadow-[inset_2px_0_0_var(--mcr-primary)]"
           >
             <BoxSelect class="mcr:h-4 mcr:w-4" />
-            <span
-              data-control="maskTabCount"
-              hidden={!editor.maskDocument.schedule.boxes.length}
-              class="mcr:absolute mcr:-right-0.5 mcr:-top-0.5 mcr:min-w-[14px] mcr:rounded-full mcr:bg-[#f15800] mcr:px-1 mcr:text-center mcr:font-mono mcr:text-[9px] mcr:font-bold mcr:leading-[14px] mcr:text-white"
-            >
-              {editor.maskDocument.schedule.boxes.length}
-            </span>
+            {#if editor.maskDocument.enabledCount > 0}
+              <span
+                data-control="maskTabDot"
+                class="mcr:pointer-events-none mcr:absolute mcr:right-1 mcr:top-1 mcr:h-1.5 mcr:w-1.5 mcr:rounded-full mcr:bg-[#f15800]"
+              ></span>
+            {/if}
           </TabsTrigger>
         </span>
       {/snippet}

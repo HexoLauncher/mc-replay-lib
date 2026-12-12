@@ -39,11 +39,15 @@ export class ReplayData {
   #lastFetchedReplayMs = -1;
   #work = new AbortController();
 
+  /** Red chip only when the local service is known to be unreachable; nothing while online or unknown. */
+  readonly backendOffline = $derived(this.#backendStatusKnown && !this.backendOnline);
+  /** 'unknown' until the first status probe settles; used as a machine-readable readiness hook. */
+  readonly backendState = $derived(
+    !this.#backendStatusKnown ? 'unknown' : this.backendOnline ? 'online' : 'offline',
+  );
   readonly backendBadge = $derived({
     online: this.backendOnline,
-    text: this.#backendStatusKnown
-      ? (this.backendOnline ? 'Rust 後端連線' : '離線模式')
-      : '離線',
+    text: this.backendOffline ? '本機服務未連線' : '',
   });
 
   readonly initialMarkerCount = $derived(this.summary?.markers?.length ?? 0);

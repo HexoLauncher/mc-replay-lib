@@ -89,7 +89,7 @@ function captureSharedCameraCrop(bitmap, targetWidth, targetHeight) {
 
 /**
  * @param {import('../backend.js').EditorBackend} backend
- * @param {{ onImage?: (url: string | null) => void, onStatus?: (text: string, state: string) => void }} [callbacks]
+ * @param {{ onImage?: (url: string | null) => void, onStatus?: (text: string, state: string, detail?: string) => void }} [callbacks]
  */
 export function createPreview(backend, { onImage, onStatus } = {}) {
   const retiredUrls = new Map();
@@ -113,8 +113,8 @@ export function createPreview(backend, { onImage, onStatus } = {}) {
     viewSettings = { ...settings };
   }
 
-  function setStatus(text, state = '') {
-    onStatus?.(text, state);
+  function setStatus(text, state = '', detail = undefined) {
+    onStatus?.(text, state, detail);
   }
 
   function isDirty(target) {
@@ -167,6 +167,7 @@ export function createPreview(backend, { onImage, onStatus } = {}) {
     }
     retiredUrls.clear();
     onImage?.(null);
+    setStatus('', '');
   }
 
   /** Forget the last completed frames so the next request always renders. */
@@ -322,7 +323,11 @@ export function createPreview(backend, { onImage, onStatus } = {}) {
       if (job.target === 'camera' || job.sharedCamera || !frameObjectUrl) {
         const statusW = job.sharedCamera ? job.sharedCamera.width : job.body.width;
         const statusH = job.sharedCamera ? job.sharedCamera.height : job.body.height;
-        setStatus(`${statusW}×${statusH} · 錄影 ${(job.body.replay_ms / 1000).toFixed(2)}s · ${totalMs.toFixed(0)} ms（客戶端 ${clientMs.toFixed(0)} ms）`, 'ok');
+        setStatus(
+          `錄影 ${(job.body.replay_ms / 1000).toFixed(2)}s`,
+          'ok',
+          `解析度 ${statusW}×${statusH}；本次取得畫面花了 ${totalMs.toFixed(0)} ms（其中客戶端算繪 ${clientMs.toFixed(0)} ms）`,
+        );
       }
     } catch (error) {
       if (job.epoch === epoch) {

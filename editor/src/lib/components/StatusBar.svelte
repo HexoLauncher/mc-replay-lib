@@ -8,31 +8,52 @@
   import { Tip } from './ui/tooltip/index.js';
 
   const editor = getEditor();
-  const online = $derived(editor.replayData.backendBadge.online);
+  const line = $derived(editor.statusLine);
   const exp = $derived(editor.exportState);
-  const showExportChip = $derived(
-    exp.isRunning
-    || exp.job.state === 'done'
-    || exp.job.state === 'failed'
-    || exp.job.state === 'cancelled',
-  );
   const exportPct = $derived(Math.round(exp.progress * 100));
+  const hasContent = $derived(Boolean(line.busy || line.message));
+  const shortcuts = [
+    ['MMB', '環繞'],
+    ['Shift MMB', '平移'],
+    ['G', '移動'],
+    ['R', '旋轉'],
+    ['I', '插入影格'],
+    ['Z', '著色'],
+    ['Space', '播放'],
+  ] as const;
 </script>
 
-<footer class="statusbar mcr:flex mcr:h-6 mcr:items-center mcr:gap-3 mcr:border-t mcr:border-border mcr:bg-background mcr:px-2.5 mcr:text-[11px] mcr:text-muted-foreground">
-  <span class="hints mcr:flex mcr:items-center mcr:gap-2.5 mcr:whitespace-nowrap">
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">MMB</Kbd> 環繞</span>
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">Shift MMB</Kbd> 平移</span>
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">G</Kbd> 移動</span>
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">R</Kbd> 旋轉</span>
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">I</Kbd> 插入影格</span>
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">Z</Kbd> 著色</span>
-    <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd class="mcr:text-foreground">Space</Kbd> 播放</span>
-  </span>
-  <span data-control="status" class="status-text mcr:min-w-0 mcr:flex-1 mcr:truncate mcr:text-right mcr:text-foreground">
-    {editor.status}
-  </span>
-  {#if showExportChip}
+<footer data-backend={editor.replayData.backendState} class="statusbar mcr:flex mcr:h-6 mcr:items-center mcr:gap-3 mcr:border-t mcr:border-border mcr:bg-background mcr:px-2.5 mcr:text-[11px] mcr:text-muted-foreground">
+  {#if !hasContent}
+    <span class="hints mcr:pointer-events-none mcr:flex mcr:items-center mcr:gap-2.5 mcr:whitespace-nowrap mcr:opacity-60">
+      {#each shortcuts as [key, label] (key)}
+        <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd>{key}</Kbd> {label}</span>
+      {/each}
+    </span>
+  {/if}
+  <!-- One slot: pending operation (spinner) > message > idle shortcut strip. -->
+  <button
+    type="button"
+    data-control="status"
+    data-kind={line.busy ? 'busy' : line.message ? line.kind : 'idle'}
+    tabindex="-1"
+    class={`status-text mcr:flex mcr:h-full mcr:min-w-0 mcr:flex-1 mcr:cursor-default mcr:items-center mcr:gap-1.5 mcr:border-0 mcr:bg-transparent mcr:p-0 mcr:text-left mcr:text-[11px] ${
+      line.kind === 'error' && !line.busy ? 'mcr:text-destructive' : 'mcr:text-foreground'
+    }`}
+    aria-live="polite"
+    onclick={() => line.dismiss()}
+  >
+    {#if line.busy}
+      <LoaderCircle class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:animate-spin mcr:text-primary" />
+      <span class="mcr:truncate">{line.busy}</span>
+    {:else if line.message}
+      {#if line.kind === 'error'}
+        <AlertTriangle class="mcr:h-3 mcr:w-3 mcr:shrink-0" />
+      {/if}
+      <span class="mcr:truncate">{line.message}</span>
+    {/if}
+  </button>
+  {#if exp.showStatusChip}
     <Tip text="點擊重新開啟影片輸出視窗" side="top">
       {#snippet children(props)}
         <button
@@ -51,7 +72,9 @@
           onclick={() => { editor.exportState.dialogOpen = true; }}
         >
           {#if exp.isRunning}
-            <LoaderCircle class="mcr:h-2.5 mcr:w-2.5 mcr:animate-spin" />
+            {#if !exp.dialogOpen}
+              <LoaderCircle class="mcr:h-2.5 mcr:w-2.5 mcr:animate-spin" />
+            {/if}
             <span>輸出中 {exp.job.frame}/{exp.job.frames || '…'} ({exportPct}%)</span>
           {:else if exp.job.state === 'done'}
             <CheckCircle2 class="mcr:h-2.5 mcr:w-2.5" />
@@ -66,16 +89,13 @@
       {/snippet}
     </Tip>
   {/if}
-  <Tip text="本機 Rust 後端" side="top">
-    {#snippet children(props)}
-      <Badge
-        {...props}
-        data-control="backendBadge"
-        variant={online ? 'online' : 'offline'}
-        class={online ? 'online' : 'offline'}
-      >
-        {editor.replayData.backendBadge.text}
-      </Badge>
-    {/snippet}
-  </Tip>
+  {#if editor.replayData.backendOffline}
+    <Tip text="找不到本機解析服務（mc-replay-editor），無法開啟錄影或輸出；請先啟動它" side="top">
+      {#snippet children(props)}
+        <Badge {...props} data-control="backendBadge" variant="danger" class="offline">
+          {editor.replayData.backendBadge.text}
+        </Badge>
+      {/snippet}
+    </Tip>
+  {/if}
 </footer>

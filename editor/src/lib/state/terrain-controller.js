@@ -17,6 +17,14 @@ export function createTerrainController({ view, backend, viewport, signal, statu
   const store = new TerrainStore();
   let work = new AbortController();
   let errorShown = false;
+  /** True once a mesh arrived since the last reset; later scrub updates stay silent. */
+  let loadedOnce = false;
+  let endOperation = null;
+
+  function finishOperation() {
+    endOperation?.();
+    endOperation = null;
+  }
 
   const loader = createTerrainLoader({
     loadMesh: (body, reqSignal) => backend.terrainMesh(body, AbortSignal.any([work.signal, reqSignal])),
@@ -33,10 +41,13 @@ export function createTerrainController({ view, backend, viewport, signal, statu
         return;
       }
       errorShown = false;
+      loadedOnce = true;
+      finishOperation();
       viewportState.setTerrainLoaded(info, parsed);
     },
     onError(error) {
       if (signal.aborted || error.name === 'AbortError') return;
+      finishOperation();
       viewportState.setTerrainError(error.message);
       if (!errorShown) status(`地形載入失敗：${error.message}`);
       errorShown = true;
@@ -44,6 +55,8 @@ export function createTerrainController({ view, backend, viewport, signal, statu
   });
 
   function reset() {
+    loadedOnce = false;
+    finishOperation();
     viewport.applyTerrainChanges(store, { removed: store.clear(), dirty: [] });
     loader.invalidate();
     work.abort();
@@ -53,6 +66,7 @@ export function createTerrainController({ view, backend, viewport, signal, statu
 
   function request(sample, distance = viewportState.distance) {
     if (!replayData.backendOnline || !replayData.summary || !sample) return;
+    if (!loadedOnce && !endOperation) endOperation = view.beginOperation('正在載入地形…');
     const pos = sample.pose?.position;
     const center = pos ? [Math.floor(pos[0] / 16), Math.floor(pos[2] / 16)] : null;
     loader.request(sample.replay_ms ?? 0, center, distance);
@@ -65,10 +79,10 @@ export function createTerrainController({ view, backend, viewport, signal, statu
     }
     reset();
     request(sampleTrack(cameraDocument.track, playback.playhead));
-    status('正在重新載入地形…');
   }
 
   function dispose() {
+    finishOperation();
     work.abort();
     loader.invalidate();
   }

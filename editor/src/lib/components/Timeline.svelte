@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Clock from '@lucide/svelte/icons/clock';
   import Copy from '@lucide/svelte/icons/copy';
   import Diamond from '@lucide/svelte/icons/diamond';
@@ -149,7 +150,7 @@
       {/snippet}
     </Tip>
 
-    <Tip text="此時鏡頭對應的錄影時間">
+    <Tip text={editor.timeline.replayClockTip}>
       {#snippet children(props)}
         <div
           {...props}
@@ -165,6 +166,9 @@
           <strong data-control="replayClock" class="mcr:font-mono mcr:text-[12px] mcr:font-semibold mcr:tabular-nums mcr:text-foreground">
             {editor.timeline.replayClock}
           </strong>
+          {#if editor.timeline.overrun}
+            <small data-control="replayOverrun" class="mcr:text-[10px] mcr:font-medium mcr:text-destructive">超出錄影長度</small>
+          {/if}
         </div>
       {/snippet}
     </Tip>
@@ -263,20 +267,26 @@
           </small>
         </div>
       </div>
-      <button
-        type="button"
-        data-control="tlMaskLane"
-        class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[32] mcr:w-full mcr:cursor-pointer mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-0 mcr:bg-transparent mcr:px-2.5 mcr:text-left mcr:transition-colors mcr:hover:bg-row/60"
-        onclick={() => editor.selectPropertyTab('viewMaskPane')}
-      >
-        <span class="lane-icon mask mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rounded-[2px] mcr:bg-[#ffaa40]"></span>
-        <div class="mcr:min-w-0 mcr:leading-tight">
-          <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">遮罩</strong>
-          <small data-control="tlMaskSummary" class="mcr:block mcr:truncate mcr:text-[10px] mcr:text-muted-foreground">
-            {maskLaneSummary}
-          </small>
-        </div>
-      </button>
+      <Tip text="開啟方塊遮罩面板" side="right">
+        {#snippet children(props)}
+          <button
+            {...props}
+            type="button"
+            data-control="tlMaskLane"
+            class="channel-lane group mcr:flex mcr:min-h-0 mcr:flex-[32] mcr:w-full mcr:cursor-pointer mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-0 mcr:bg-transparent mcr:px-2.5 mcr:text-left mcr:transition-colors mcr:hover:bg-primary-soft mcr:focus-visible:bg-primary-soft"
+            onclick={() => editor.selectPropertyTab('viewMaskPane')}
+          >
+            <span class="lane-icon mask mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rounded-[2px] mcr:bg-[#ffaa40]"></span>
+            <div class="mcr:min-w-0 mcr:flex-1 mcr:leading-tight">
+              <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">遮罩</strong>
+              <small data-control="tlMaskSummary" class="mcr:block mcr:truncate mcr:text-[10px] mcr:text-muted-foreground">
+                {maskLaneSummary}
+              </small>
+            </div>
+            <ChevronRight class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:text-muted-foreground mcr:opacity-60 mcr:group-hover:text-primary mcr:group-hover:opacity-100" />
+          </button>
+        {/snippet}
+      </Tip>
     </div>
     <div class="canvas-wrap timeline-wrap mcr:relative mcr:min-h-0 mcr:min-w-0 mcr:overflow-hidden mcr:bg-row">
       <canvas data-control="timelineCanvas" tabindex="0" aria-label="時間軸" bind:this={editor.refs.timelineCanvas}></canvas>

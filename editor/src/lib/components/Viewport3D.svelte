@@ -30,7 +30,6 @@
   import { Tip } from './ui/tooltip/index.js';
 
   const editor = getEditor();
-  let shadingPopOpen = $state(false);
 </script>
 
 <section class="area area-view mcr:flex mcr:min-h-0 mcr:min-w-0 mcr:flex-col mcr:overflow-hidden mcr:rounded-sm mcr:border mcr:border-border mcr:bg-card">
@@ -197,7 +196,7 @@
       </Tip>
     </ToggleGroup>
 
-    <DropdownMenu bind:open={shadingPopOpen}>
+    <DropdownMenu>
       <Tip text="視埠著色選項">
         {#snippet children(props)}
           <span {...props} class="mcr:inline-flex">
@@ -244,29 +243,32 @@
         </div>
         <Separator />
         <div class="mcr:text-[11px] mcr:font-semibold mcr:tracking-wide mcr:text-muted-foreground">算繪</div>
-        <div class="mcr:flex mcr:items-center mcr:gap-2">
-          <Checkbox
-            id={editor.id('viewShaders')}
-            data-control="viewShaders"
-            checked={editor.viewport.shaders}
-            disabled={editor.viewport.shadersDisabled}
-            onCheckedChange={checked => editor.setViewShaders(Boolean(checked))}
-          />
-          <Label for={editor.id('viewShaders')} class="mcr:cursor-pointer mcr:text-xs mcr:text-foreground">光影</Label>
-        </div>
-        <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
-          {editor.viewport.shaderInfo}
-        </div>
+        <Tip text={editor.viewport.shadersDisabledReason || '開啟或關閉 Minecraft 光影包'} side="left">
+          {#snippet children(props)}
+            <div {...props} class={`mcr:flex mcr:items-center mcr:gap-2 ${editor.viewport.shadersDisabled ? 'mcr:opacity-60' : ''}`}>
+              <Checkbox
+                id={editor.id('viewShaders')}
+                data-control="viewShaders"
+                checked={editor.viewport.shaders}
+                disabled={editor.viewport.shadersDisabled}
+                onCheckedChange={checked => editor.setViewShaders(Boolean(checked))}
+              />
+              <Label for={editor.id('viewShaders')} class="mcr:cursor-pointer mcr:text-xs mcr:text-foreground">光影</Label>
+            </div>
+          {/snippet}
+        </Tip>
+        {#if editor.viewport.shaderInfo}
+          <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+            {editor.viewport.shaderInfo}
+          </div>
+        {/if}
       </DropdownMenuContent>
     </DropdownMenu>
-    {#if !shadingPopOpen}
-      <span hidden data-control="terrainInfo">{editor.viewport.terrainInfo}</span>
-    {/if}
   </div>
 
   <div class="area-body viewport-wrap canvas-wrap mcr:relative mcr:min-h-0 mcr:flex-1 mcr:overflow-hidden">
     <img data-control="viewportRenderedBg" alt="" aria-hidden="true" hidden bind:this={editor.refs.viewportRenderedBg}>
-    <canvas data-control="viewport3d" tabindex="0" aria-label="3D 攝影機與場景視埠" bind:this={editor.refs.viewport3d}></canvas>
+    <canvas data-control="viewport3d" data-terrain-info={editor.viewport.terrainInfo} tabindex="0" aria-label="3D 攝影機與場景視埠" bind:this={editor.refs.viewport3d}></canvas>
     <canvas data-control="viewportHud" aria-hidden="true" bind:this={editor.refs.viewportHud}></canvas>
     <div
       class="toolshelf mcr:absolute mcr:left-2 mcr:top-2 mcr:z-10 mcr:flex mcr:flex-col mcr:gap-1 mcr:rounded-md mcr:border mcr:border-border-strong mcr:bg-popover/90 mcr:p-1 mcr:shadow-[0_6px_20px_#00000066] mcr:backdrop-blur-sm"

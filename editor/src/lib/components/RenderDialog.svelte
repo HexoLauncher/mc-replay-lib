@@ -28,7 +28,6 @@
 
   const editor = getEditor();
   const exp = $derived(editor.exportState);
-  const showQuickIndexView = $derived(!exp.isRunning && exp.quickIndexing);
   const showProgressView = $derived(
     exp.isRunning
     || exp.job.state === 'done'
@@ -88,60 +87,7 @@
       </DialogDescription>
     </DialogHeader>
 
-    {#if showQuickIndexView}
-      <div data-control="exportQuickIndexState" class="mcr:flex mcr:flex-col mcr:gap-3">
-        <div class="mcr:flex mcr:items-center mcr:gap-2 mcr:rounded-md mcr:border mcr:border-warning/50 mcr:bg-warning/10 mcr:p-3">
-          {#if editor.preview.quickModePending}
-            <LoaderCircle class="mcr:h-4 mcr:w-4 mcr:shrink-0 mcr:animate-spin mcr:text-warning" />
-          {:else}
-            <CheckCircle2 class="mcr:h-4 mcr:w-4 mcr:shrink-0 mcr:text-success" />
-          {/if}
-          <span data-control="exportQuickIndexTitle" class="mcr:text-xs mcr:font-semibold mcr:text-foreground">
-            {editor.preview.quickModePending ? 'Replay Mod 正在建立快速跳轉索引…' : '快速跳轉索引已建立完成'}
-          </span>
-          <Badge
-            data-control="exportStateBadge"
-            variant={editor.preview.quickModePending ? 'busy' : 'online'}
-            class="mcr:ml-auto mcr:font-mono mcr:text-[10px]"
-          >
-            {editor.preview.quickModePending ? 'INDEXING' : 'READY'}
-          </Badge>
-        </div>
-
-        <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-row mcr:p-3 mcr:text-[12px] mcr:leading-relaxed mcr:text-foreground">
-          {#if editor.preview.quickModePending}
-            <p>Replay Mod 需要先完成快速跳轉索引，才能開始算繪並輸出影片。較長的多人伺服器錄影可能需要數分鐘，請稍候片刻再試。</p>
-          {:else}
-            <p>Replay Mod 已完成快速跳轉索引，現在可以重新嘗試開始輸出影片。</p>
-          {/if}
-          {#if exp.quickIndexingDetail}
-            <p data-control="exportQuickIndexDetail" class="mcr:text-[11px] mcr:text-muted-foreground">
-              {exp.quickIndexingDetail}
-            </p>
-          {/if}
-        </div>
-
-        <DialogFooter>
-          <Button
-            data-control="exportResetBtn"
-            variant="default"
-            size="sm"
-            onclick={() => exp.resetResult()}
-          >
-            返回設定
-          </Button>
-          <Button
-            data-control="exportRetryBtn"
-            variant="primary"
-            size="sm"
-            onclick={() => void editor.startExport()}
-          >
-            <Clapperboard class="mcr:h-3.5 mcr:w-3.5" />
-            <span>重新嘗試</span>
-          </Button>
-        </DialogFooter>
-      </div>
-    {:else if showProgressView}
+    {#if showProgressView}
       <div data-control="exportProgressView" class="mcr:flex mcr:flex-col mcr:gap-3">
         <div class="mcr:flex mcr:items-center mcr:gap-2 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-3">
           {#if exp.isRunning}
@@ -159,9 +105,9 @@
           <Badge
             data-control="exportStateBadge"
             variant={exp.job.state === 'done' ? 'online' : exp.job.state === 'failed' ? 'offline' : 'busy'}
-            class="mcr:ml-auto mcr:font-mono mcr:text-[10px]"
+            class="mcr:ml-auto mcr:text-[10px]"
           >
-            {exp.isRunning ? `${pct}%` : exp.job.state.toUpperCase()}
+            {exp.isRunning ? `${pct}%` : exp.job.state === 'done' ? '完成' : exp.job.state === 'cancelled' ? '已取消' : '失敗'}
           </Badge>
         </div>
 
@@ -428,8 +374,15 @@
             data-control="exportQuickIndexBanner"
             class="mcr:flex mcr:items-start mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-warning/50 mcr:bg-warning/10 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:leading-snug mcr:text-foreground"
           >
-            <LoaderCircle class="mcr:mt-0.5 mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:animate-spin mcr:text-warning" />
-            <span>Replay Mod 正在背景建立快速跳轉索引（即時預覽需等待索引完成，但現在仍可直接開始輸出影片）。</span>
+            <Info class="mcr:mt-0.5 mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:text-warning" />
+            <span>Replay Mod 正在建立快速跳轉索引：可以直接輸出；即時預覽在索引完成後才會更新。</span>
+          </div>
+        {:else if exp.quickIndexing && exp.quickIndexingDetail}
+          <div
+            data-control="exportQuickIndexDetail"
+            class="mcr:rounded-sm mcr:border mcr:border-warning/50 mcr:bg-warning/10 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:leading-snug mcr:text-foreground"
+          >
+            {exp.quickIndexingDetail}
           </div>
         {/if}
 

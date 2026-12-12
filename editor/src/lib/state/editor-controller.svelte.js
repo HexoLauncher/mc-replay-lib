@@ -44,12 +44,12 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
 
   const { invalidatePreview, requestPreview, resetPreview, setPreviewViewSettings } = createPreview(backend, {
     onImage: url => preview.setImage(url),
-    onStatus: (text, state) => preview.setStatus(text, state),
+    onStatus: (text, state, detail) => preview.setStatus(text, state, detail),
   });
 
   function status(message) {
     if (signal.aborted) return;
-    view.status = message;
+    view.statusLine.post(message);
     onStatus?.(message);
   }
 
@@ -431,10 +431,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
 
       untrack(() => {
         setPreviewViewSettings({ renderDistance: viewportState.distance, fog, shaders });
-        if (exporting) {
-          preview.setStatus('影片輸出進行中，暫停即時預覽…', 'busy');
-          return;
-        }
+        if (exporting) return;
         if (!online || !summary || previewStarting) return;
         const sample = sampleTrack(track, playhead);
         const vs = viewport.getViewState();
@@ -465,26 +462,26 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
       signal.throwIfAborted();
       setTrack(demo, 'demo');
     } catch {}
+    let endOperation = null;
     try {
       if (recordingPath?.trim()) {
+        endOperation = view.beginOperation(`正在開啟 ${recordingPath.trim()}…`);
         const { summary } = await backend.openReplay(recordingPath.trim(), signal);
         signal.throwIfAborted();
         replayData.setBackendOnline(true);
         applyReplaySummary(summary, true);
-        status(`已開啟錄影：${summary.file_name}`);
       } else {
         const data = await backend.status(signal);
         signal.throwIfAborted();
         replayData.setBackendOnline(Boolean(data.ok));
-        if (data.summary) {
-          applyReplaySummary(data.summary, true);
-          status(`已連線本地後端 · 載入 ${data.summary.file_name}`);
-        }
+        if (data.summary) applyReplaySummary(data.summary, true);
       }
     } catch (error) {
       if (signal.aborted) return;
       if (recordingPath?.trim()) status(`開啟失敗：${error.message}`);
       else replayData.setBackendOnline(false);
+    } finally {
+      endOperation?.();
     }
   }
 
@@ -494,6 +491,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     maskPushAbort?.abort();
     cleanupEffects();
     exportState.dispose();
+    view.statusLine.dispose();
     preview.dispose();
     replayData.dispose();
     terrain.dispose();

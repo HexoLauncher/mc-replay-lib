@@ -93,9 +93,9 @@
   <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2">
     <div class="mcr:flex mcr:items-center mcr:justify-between">
       <span class="mcr:text-[11px] mcr:font-semibold mcr:text-foreground">遮罩模式</span>
-      {#if mask.bridgeHidden !== null && !mask.bridgeError && mask.schedule.mode !== 'off'}
-        <Badge variant="outline" class="mcr:h-4 mcr:px-1.5 mcr:font-mono mcr:text-[10px]">
-          隱藏 {mask.bridgeHidden} 格
+      {#if editor.preview.online && mask.bridgeHidden && !mask.bridgeError && mask.schedule.mode !== 'off'}
+        <Badge variant="outline" data-control="maskHiddenBadge" class="mcr:h-4 mcr:px-1.5 mcr:text-[10px]">
+          預覽中已隱藏 {mask.bridgeHidden} 格
         </Badge>
       {/if}
     </div>

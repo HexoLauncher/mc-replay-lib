@@ -115,7 +115,7 @@ try {
   const secondStatus = page.waitForResponse(isOk('/api/status'));
   await page.getByRole('button', { name: '雙實例', exact: true }).click();
   await secondStatus;
-  await editor('b').locator('[data-control="backendBadge"].online').waitFor();
+  await editor('b').locator('.statusbar[data-backend="online"]').waitFor();
   const beforeA = await clock('a');
   const beforeB = await clock('b');
   await editor('a').focus();
@@ -132,7 +132,7 @@ try {
   const remountStatus = page.waitForResponse(isOk('/api/status'));
   await page.getByRole('button', { name: '掛載', exact: true }).click();
   await remountStatus;
-  await editor('a').locator('[data-control="backendBadge"].online').waitFor();
+  await editor('a').locator('.statusbar[data-backend="online"]').waitFor();
   assert.equal(await page.locator('.mcr-editor').count(), 1);
   assert.deepEqual(errors, []);
   console.log('Packaged host, Tailwind Preflight, cross-origin terrain, GL context recovery and pixel match, and instance controls passed.');

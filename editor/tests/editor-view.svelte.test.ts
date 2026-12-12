@@ -52,7 +52,8 @@ describe('EditorView derived state', () => {
 
     expect(view.timeline.outputClock).toBe('00:04.000');
     expect(view.timeline.replayClock).toBe('00:05.000');
-    expect(view.timeline.replayClockSub).toBe('錄影時間 (100t)');
+    expect(view.timeline.replayClockSub).toBe('錄影');
+    expect(view.timeline.replayClockTip).toBe('此時鏡頭對應的錄影時間（100t）');
     expect(view.timeline.overrun).toBe(false);
     expect(view.timeline.keySummary).toBe('3 個關鍵影格 · 總長 8.0s');
     expect(view.timeline.replaySummary).toBe('來源 9.0s · 標記 0');
@@ -63,13 +64,15 @@ describe('EditorView derived state', () => {
     expect(view.timeline.autoKey).toBe(true);
 
     view.replayData.applySummary(makeSummary());
-    expect(view.timeline.replayClockSub).toBe('錄影 (100t / 6.0s)');
+    expect(view.timeline.replayClockSub).toBe('錄影');
+    expect(view.timeline.replayClockTip).toBe('此時鏡頭對應的錄影時間（100t / 6.0s）');
     expect(view.timeline.overrun).toBe(false);
     expect(view.timeline.replaySummary).toBe('來源 6.0s · 標記 1');
 
     view.playback.seek(8000);
     expect(view.timeline.replayClock).toBe('00:09.000');
     expect(view.timeline.overrun).toBe(true);
+    expect(view.timeline.replayClockTip).toContain('超出錄影長度');
   });
 
   it('derives availability from document history, keyframe count, backend, replay, and markers', () => {

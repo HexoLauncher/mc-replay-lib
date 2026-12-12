@@ -42,12 +42,15 @@ afterEach(() => {
 describe('ReplayData', () => {
   it('tracks backend badge transitions and derives events, markers, and playerTargets', () => {
     const data = new ReplayData();
-    expect(data.backendBadge).toEqual({ online: false, text: '離線' });
+    expect(data.backendBadge).toEqual({ online: false, text: '' });
+    expect(data.backendOffline).toBe(false);
 
     data.setBackendOnline(true);
-    expect(data.backendBadge).toEqual({ online: true, text: 'Rust 後端連線' });
+    expect(data.backendBadge).toEqual({ online: true, text: '' });
+    expect(data.backendOffline).toBe(false);
     data.setBackendOnline(false);
-    expect(data.backendBadge).toEqual({ online: false, text: '離線模式' });
+    expect(data.backendBadge).toEqual({ online: false, text: '本機服務未連線' });
+    expect(data.backendOffline).toBe(true);
 
     const summary = makeSummary();
     data.applySummary(summary);

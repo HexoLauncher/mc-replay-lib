@@ -130,6 +130,9 @@ export interface StartExportContext {
   onFinished?: () => void;
 }
 
+/** How long the done/cancelled chip stays in the status bar. */
+export const CHIP_EXPIRY_MS = 10_000;
+
 export class ExportState {
   dialogOpen = $state(false);
   outputPath = $state('');
@@ -147,8 +150,11 @@ export class ExportState {
   quickIndexing = $state(false);
   quickIndexingDetail = $state<string | null>(null);
   cancelling = $state(false);
+  /** Set ~10 s after a finished (done/cancelled) job so the status-bar chip disappears; failures stay. */
+  chipExpired = $state(false);
 
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
+  #chipTimer: ReturnType<typeof setTimeout> | null = null;
   #lastRecordingPath = '';
   #disposed = false;
 
@@ -157,6 +163,13 @@ export class ExportState {
     || this.job.state === 'preparing'
     || this.job.state === 'rendering'
     || this.job.state === 'encoding',
+  );
+
+  /** Status-bar chip: running, failed (sticky), or done/cancelled until it expires. */
+  readonly showStatusChip = $derived(
+    this.isRunning
+    || this.job.state === 'failed'
+    || ((this.job.state === 'done' || this.job.state === 'cancelled') && !this.chipExpired),
   );
 
   readonly progress = $derived(
@@ -270,6 +283,19 @@ export class ExportState {
     }
   }
 
+  #armChipExpiry() {
+    this.#clearChipTimer();
+    this.#chipTimer = setTimeout(() => {
+      this.#chipTimer = null;
+      this.chipExpired = true;
+    }, CHIP_EXPIRY_MS);
+  }
+
+  #clearChipTimer() {
+    if (this.#chipTimer !== null) clearTimeout(this.#chipTimer);
+    this.#chipTimer = null;
+  }
+
   #stopPolling() {
     if (this.#pollTimer !== null) {
       clearTimeout(this.#pollTimer);
@@ -311,12 +337,13 @@ export class ExportState {
     this.quickIndexing = false;
     this.quickIndexingDetail = null;
     this.cancelling = false;
+    this.chipExpired = false;
+    this.#clearChipTimer();
     this.job = { state: 'preparing', frame: 0, frames: 0, output, error: null, elapsed_ms: 0 };
 
     try {
       // Step 1: Save camera track + markers + mask to the recording
       this.phase = 'saving';
-      ctx.onStatus?.('正在儲存錄影與攝影機路徑以準備算繪…');
       const edits: ArchiveEdits = {
         camera_track: cleanTrackForExport(track),
         markers,
@@ -329,7 +356,6 @@ export class ExportState {
       // Step 2: Re-open recording in preview client unless /api/replay/save already closed & reopened it.
       if (!saveResult?.bridge_reopened) {
         this.phase = 'reopening';
-        ctx.onStatus?.('正在重新載入預覽客戶端錄影…');
         await backend.reopenPreview(signal);
         signal.throwIfAborted();
       }
@@ -353,7 +379,6 @@ export class ExportState {
 
       // Step 4: Start export
       this.phase = 'starting';
-      ctx.onStatus?.(`開始輸出影片：${output}`);
       await backend.startExport({
         output,
         width,
@@ -408,6 +433,7 @@ export class ExportState {
         if (terminal) {
           this.phase = 'idle';
           this.cancelling = false;
+          if (next.state === 'done' || next.state === 'cancelled') this.#armChipExpiry();
           if (next.state === 'done') {
             onStatus?.(`影片輸出完成：${next.output || this.outputPath}`);
           } else if (next.state === 'failed') {
@@ -455,5 +481,6 @@ export class ExportState {
   dispose() {
     this.#disposed = true;
     this.#stopPolling();
+    this.#clearChipTimer();
   }
 }

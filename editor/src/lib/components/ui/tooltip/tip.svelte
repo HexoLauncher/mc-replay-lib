@@ -18,16 +18,20 @@
   } = $props();
 </script>
 
-<Tooltip>
-  <TooltipTrigger>
-    {#snippet child({ props })}
-      {@render children(props)}
-    {/snippet}
-  </TooltipTrigger>
-  <TooltipContent {side} class="mcr:flex mcr:items-center mcr:gap-1.5">
-    <span>{text}</span>
-    {#if shortcut}
-      <Kbd class="mcr:bg-background mcr:text-foreground">{shortcut}</Kbd>
-    {/if}
-  </TooltipContent>
-</Tooltip>
+{#if text}
+  <Tooltip>
+    <TooltipTrigger>
+      {#snippet child({ props })}
+        {@render children(props)}
+      {/snippet}
+    </TooltipTrigger>
+    <TooltipContent {side} class="mcr:flex mcr:items-center mcr:gap-1.5">
+      <span class="mcr:whitespace-pre-line">{text}</span>
+      {#if shortcut}
+        <Kbd class="mcr:bg-background mcr:text-foreground">{shortcut}</Kbd>
+      {/if}
+    </TooltipContent>
+  </Tooltip>
+{:else}
+  {@render children({})}
+{/if}

@@ -10,6 +10,7 @@
         outline: 'mcr:border-border-strong mcr:bg-transparent mcr:text-muted-foreground',
         online: 'mcr:border-[#366b47] mcr:bg-[#233d2c] mcr:text-[#a6e6b8]',
         busy: 'mcr:border-[#785c2d] mcr:bg-[#46361c] mcr:text-[#ffd98f]',
+        danger: 'mcr:border-destructive/60 mcr:bg-destructive/15 mcr:text-destructive',
         offline: 'mcr:border-border mcr:bg-secondary mcr:text-muted-foreground',
         flashback: 'mcr:border-[#366b47] mcr:bg-[#223d2b] mcr:text-[#a6e6b8] mcr:font-semibold mcr:tracking-wide',
         replay: 'mcr:border-primary/40 mcr:bg-primary-soft mcr:text-primary-foreground mcr:font-semibold mcr:tracking-wide',

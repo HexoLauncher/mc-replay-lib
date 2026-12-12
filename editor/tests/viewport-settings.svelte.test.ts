@@ -46,12 +46,19 @@ describe('ViewportSettings', () => {
     expect(settings.locked).toBe(false);
     expect(settings.shading).toBe('rendered');
 
+    expect(settings.shadersDisabled).toBe(true);
+    settings.applyShaderStatus(false);
+    expect(settings.shadersDisabled).toBe(true);
+    expect(settings.shaderInfo).toBe('');
+    expect(settings.shadersDisabledReason).toContain('尚未連線到 Minecraft');
+
     settings.applyShaderStatus(true, { available: false });
     expect(settings.shadersDisabled).toBe(true);
     expect(settings.shaderInfo).toBe('預覽客戶端沒有安裝 Iris，無法使用光影');
 
     settings.applyShaderStatus(true, { available: true, pack: 'Complementary.zip', enabled: true, in_use: true });
     expect(settings.shadersDisabled).toBe(false);
+    expect(settings.shadersDisabledReason).toBe('');
     expect(settings.shaderInfo).toBe('光影包：Complementary（使用中）');
 
     settings.setTerrainLoaded({ timeMs: 2500, loadedChunks: 42, quads: 12000 }, { chunks: [1, 2, 3], coloursKnown: false });

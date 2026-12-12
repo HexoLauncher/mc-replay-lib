@@ -508,8 +508,8 @@ try {
     page,
     url,
     async () => {
-      await page.waitForFunction(() => document.querySelector('[data-control="status"]')?.textContent.includes('已連線本地後端'));
-      await page.waitForFunction(() => document.querySelector('[data-control="terrainInfo"]')?.textContent.includes('個區塊'));
+      await page.waitForFunction(() => document.querySelector('.statusbar')?.dataset.backend === 'online' && document.querySelector('[data-control="replayMetaBar"]')?.hidden === false);
+      await page.waitForFunction(() => document.querySelector('[data-control="viewport3d"]')?.dataset.terrainInfo?.includes('個區塊'));
       await page.waitForFunction(() => {
         const tl = document.querySelector('[data-control="timelineCanvas"]');
         const kc = document.querySelector('[data-control="keyCount"]')?.textContent ?? '';
@@ -602,6 +602,10 @@ try {
   await menuTrigger('編輯').click();
   await control('undo').waitFor({ state: 'visible', timeout: 2000 });
   assert.equal(await control('undo').isDisabled(), true, 'Undo must be disabled after undoing the single drag gesture');
+  // The hovered disabled item shows a "why" tooltip; Escape dismisses the tooltip first, then the menu.
+  await control('undo').locator('..').hover();
+  await page.getByText('目前沒有可復原的動作').first().waitFor({ state: 'visible', timeout: 2000 });
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await control('undo').waitFor({ state: 'hidden', timeout: 2000 });
 
@@ -666,6 +670,8 @@ try {
   await control('openReplay').waitFor({ state: 'hidden', timeout: 2000 });
   await menuTrigger('編輯').click();
   await control('undo').waitFor({ state: 'visible', timeout: 2000 });
+  // A hovered disabled item's "why" tooltip takes the first Escape; the menu closes on the next one.
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await control('undo').waitFor({ state: 'hidden', timeout: 2000 });
 
@@ -867,8 +873,8 @@ try {
     elapsed_ms: 9800,
   };
   await waitUntil(
-    async () => ((await control('exportStateBadge').textContent()) ?? '').trim() === 'DONE',
-    'Export dialog must transition to DONE state',
+    async () => ((await control('exportStateBadge').textContent()) ?? '').trim() === '完成',
+    'Export dialog must transition to the 完成 state',
   );
   assert.equal((await control('exportResultPath').textContent())?.trim(), mockState.exportStarts[0].output);
   await captureShot('export-dialog-done');
@@ -907,14 +913,16 @@ try {
     // Play: camera panel gets interactive frames.
     await control('tlStart').click();
     await page.waitForTimeout(200);
+    // The newest viewport frame overall counts (not only ones after Space): if the playhead barely moved, the viewport already holds the settled frame
+    // for that time and (correctly) is not re-requested.
     from = mark();
     await page.locator('.mcr-editor').focus();
     await page.keyboard.press('Space');
     await waitUntil(() => sinceDepth(from, false).some(r => r.interactive), 'Playback in Rendered shading must feed the camera panel');
     await page.keyboard.press('Space');
     await waitUntil(() => {
-      const cam = sinceDepth(from, false).at(-1), vp = sinceDepth(from, true).at(-1);
-      return cam && vp && !cam.interactive && cam.replay_ms === vp.replay_ms;
+      const cam = sinceDepth(from, false).at(-1), vp = sinceDepth(0, true).at(-1);
+      return cam && vp && !cam.interactive && !vp.interactive && cam.replay_ms === vp.replay_ms;
     }, 'After playback stops both targets settle on the same hi-res time');
 
     // Orbit: viewport frames only, camera panel left alone.
@@ -1006,14 +1014,14 @@ try {
     hostPage,
     hostUrl,
     async () => {
-      await hostPage.locator('[data-slot="a"] [data-control="backendBadge"].online').waitFor();
+      await hostPage.locator('[data-slot="a"] .statusbar[data-backend="online"]').waitFor();
     },
     () => {
       hostErrors.length = 0;
     },
   );
   await hostPage.getByRole('button', { name: '雙實例', exact: true }).click();
-  await hostPage.locator('[data-slot="b"] [data-control="backendBadge"].online').waitFor();
+  await hostPage.locator('[data-slot="b"] .statusbar[data-backend="online"]').waitFor();
   await nextFrames(hostPage);
 
   const slot = name => hostPage.locator(`[data-slot="${name}"] .mcr-editor`);

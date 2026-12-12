@@ -1655,7 +1655,9 @@ export function createViewport(canvas, hudCanvas, callbacks, renderedBgImg = nul
 
     // 8. Top-Left Blender Viewport Info Overlay
     const vs = getViewState();
-    const shadeTag = shadingMode === 'rendered' ? ' · Rendered (Minecraft)' : '';
+    const shadeTag = shadingMode !== 'rendered'
+      ? ''
+      : (hasRenderedBackdrop || pendingBackdrop ? ' · Rendered (Minecraft)' : ' · Rendered（等待 Minecraft 畫面）');
     const textX = 54; // clear of the tool shelf
     hudCtx.font = '500 12px Inter, "Segoe UI", sans-serif';
     hudCtx.fillStyle = '#e6e6e6';
