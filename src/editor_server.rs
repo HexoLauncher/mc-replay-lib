@@ -1016,6 +1016,17 @@ fn handle_api(
                 }
             }
         }
+        ("GET", "/api/blocks") => {
+            let recording_protocol = server
+                .current_session()?
+                .and_then(|s| s.recording_version().protocol);
+            let (protocol, blocks) = crate::terrain::block_names_for_protocol(recording_protocol);
+            Ok(ApiReply::Json(json!({
+                "ok": true,
+                "protocol": protocol,
+                "blocks": blocks,
+            })))
+        }
         ("GET", "/api/status") => {
             let session = server.current_session()?;
             let summary = match session.as_deref() {

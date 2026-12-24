@@ -1,6 +1,6 @@
 import bundledDemoTrack from './assets/camera_free_12s.json' with { type: 'json' };
 import type {
-  ArchiveEdits, BridgeMaskRequest, BridgeMaskStatus, CameraTrack, EntitySample,
+  ArchiveEdits, BlocksCatalogResponse, BridgeMaskRequest, BridgeMaskStatus, CameraTrack, EntitySample,
   ExportRequest, ExportStateName, ExportStatus, FrameRequest, ImportedTrack,
   OccupancyBox, PreviewStatus, ReplayEntity, ReplayMarker, ReplaySummary,
   TerrainMeshRequest, TrackExportFormat,
@@ -33,6 +33,7 @@ export interface EditorBackend {
   downloadReplay(edits: ArchiveEdits, signal?: AbortSignal): Promise<Response>;
   getMask?(signal?: AbortSignal): Promise<BridgeMaskStatus>;
   setMask?(payload: BridgeMaskRequest, signal?: AbortSignal): Promise<BridgeMaskStatus>;
+  getBlocks?(signal?: AbortSignal): Promise<BlocksCatalogResponse>;
   reopenPreview?(signal?: AbortSignal): Promise<Ok<Record<string, unknown>>>;
   startExport?(request: ExportRequest, signal?: AbortSignal): Promise<Ok<{ state?: ExportStateName }>>;
   exportStatus?(signal?: AbortSignal): Promise<ExportStatus>;
@@ -131,6 +132,7 @@ export function createHttpBackend(baseUrl: string): EditorBackend {
     downloadReplay: (edits, signal) => request('/api/replay/download', postJson(edits, signal)),
     getMask: signal => json('/api/preview/mask', { signal }),
     setMask: (payload, signal) => json('/api/preview/mask', postJson(payload, signal)),
+    getBlocks: signal => json('/api/blocks', { signal }),
     reopenPreview: signal => json('/api/preview/reopen', postJson({}, signal)),
     startExport: (payload, signal) => json('/api/preview/export', postJson(payload, signal)),
     exportStatus: signal => json('/api/preview/export', { signal }),

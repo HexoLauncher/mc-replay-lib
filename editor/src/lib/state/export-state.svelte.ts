@@ -1,8 +1,16 @@
 import type { EditorBackend, HttpApiError } from '../backend.js';
-import { classifyMaskError, toBridgeMaskPayload } from '../core/mask.js';
+import {
+  classifyMaskError,
+  cloneMaskSchedule,
+  emptyMaskSchedule,
+  hasActiveMask,
+  inspectBridgeMaskResponse,
+  toBridgeMaskPayload,
+} from '../core/mask.js';
 import { cleanTrackForExport, cubic } from '../core/model.js';
 import type {
   ArchiveEdits,
+  BridgeMaskStatus,
   CameraTrack,
   ExportStatus,
   MaskSchedule,
@@ -513,10 +521,10 @@ export class ExportState {
       return;
     }
 
-    const originalMask: MaskSchedule = structuredClone(maskSchedule);
-    const clearedMask: MaskSchedule = { mode: 'off', boxes: [] };
-    const hasBoxes = originalMask.boxes.length > 0;
-    const passes: ExportPass[] = !hasBoxes
+    const originalMask: MaskSchedule = cloneMaskSchedule(maskSchedule);
+    const clearedMask: MaskSchedule = emptyMaskSchedule();
+    const maskActive = hasActiveMask(originalMask);
+    const passes: ExportPass[] = !maskActive
       ? [{ label: null, output, mask: originalMask, clearsMask: false }]
       : this.maskMode === 'masked'
         ? [{ label: '套用遮罩', output, mask: originalMask, clearsMask: false }]
@@ -591,18 +599,24 @@ export class ExportState {
     if (backend.setMask) {
       this.phase = 'pushing_mask';
       const payload = toBridgeMaskPayload(pass.mask);
+      let maskResponse: BridgeMaskStatus | undefined;
       try {
-        await backend.setMask(payload, signal);
+        maskResponse = await backend.setMask(payload, signal);
         if (pass.clearsMask) run.maskModified = true;
       } catch (err) {
         const info = classifyMaskError(err);
-        const hasActiveBoxes = pass.mask.mode !== 'off' && pass.mask.boxes.some(b => b.enabled);
-        if (hasActiveBoxes || pass.clearsMask) {
+        if (hasActiveMask(pass.mask) || pass.clearsMask) {
           throw new Error(info.message);
         }
         // When mask is off/empty, allow export on bridges that don't implement /mask yet.
       }
       signal.throwIfAborted();
+      if (maskResponse !== undefined) {
+        const feedback = inspectBridgeMaskResponse(payload, maskResponse);
+        if (feedback.unsupported && feedback.error) {
+          throw new Error(feedback.error);
+        }
+      }
     }
 
     // Start export on bridge

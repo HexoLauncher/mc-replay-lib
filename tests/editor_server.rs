@@ -1022,7 +1022,9 @@ fn preview_mask_reopen_and_export_proxies_preserve_bridge_status_codes() {
                     "from_ms": 500,
                     "to_ms": null,
                     "enabled": true
-                }]
+                }],
+                "block_mode": "blacklist",
+                "blocks": [" Stone ", "minecraft:stone", "mod:custom_block"]
             }
         }
     }))
@@ -1032,6 +1034,11 @@ fn preview_mask_reopen_and_export_proxies_preserve_bridge_status_codes() {
     let save_json: Value = serde_json::from_slice(&save_resp.body).unwrap();
     assert_eq!(save_json["summary"]["mask"]["mode"], "whitelist");
     assert_eq!(save_json["summary"]["mask"]["boxes"][0]["name"], "Stage");
+    assert_eq!(save_json["summary"]["mask"]["block_mode"], "blacklist");
+    assert_eq!(
+        save_json["summary"]["mask"]["blocks"],
+        json!(["minecraft:stone", "mod:custom_block"])
+    );
 
     // 4. Export lifecycle: POST /export -> 202, GET /export -> 200, frame/mask/reopen -> 409, cancel -> 200
     let export_body = serde_json::to_vec(&json!({
@@ -1590,4 +1597,95 @@ fn reveal_endpoint_validates_paths_and_invokes_hook_only_for_existing() {
     );
     assert_eq!(ok_dir.status, 200);
     assert_eq!(revealed.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn blocks_endpoint_returns_sorted_unique_non_air_blocks_by_protocol() {
+    let server = spawn(api_only()).unwrap();
+    let addr = server.local_addr();
+
+    let assert_valid_blocks = |val: &Value| -> Vec<String> {
+        let arr = val["blocks"].as_array().expect("blocks array");
+        assert!(!arr.is_empty());
+        let list: Vec<String> = arr
+            .iter()
+            .map(|v| v.as_str().expect("string block id").to_owned())
+            .collect();
+        for pair in list.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "blocks must be strictly sorted & unique: {:?}",
+                pair
+            );
+        }
+        assert!(list.iter().all(|id| id.starts_with("minecraft:")));
+        assert!(!list.iter().any(|id| {
+            matches!(
+                id.as_str(),
+                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+            )
+        }));
+        assert!(list.iter().any(|id| id == "minecraft:stone"));
+        list
+    };
+
+    // 1. No open recording -> newest bundled table, protocol null
+    let r_none = request(addr, "GET", "/api/blocks", &[]);
+    assert_eq!(r_none.status, 200);
+    let v_none: Value = serde_json::from_slice(&r_none.body).unwrap();
+    assert!(v_none["protocol"].is_null());
+    let newest_blocks = assert_valid_blocks(&v_none);
+    assert!(
+        newest_blocks
+            .iter()
+            .any(|id| id == "minecraft:pale_oak_planks")
+    );
+
+    // 2. Recording with known protocol 763 (1.20.1) -> protocol 763, 1.20.1 block table
+    let dir = tempfile::tempdir().unwrap();
+    let rec_763 = dir.path().join("rec_763");
+    fs::create_dir_all(&rec_763).unwrap();
+    fs::write(
+        rec_763.join("metadata.json"),
+        br#"{"uuid":"00000000-0000-0000-0000-000000000763","name":"r763","protocol_version":763,"version_string":"1.20.1","total_ticks":4,"chunks":{}}"#,
+    )
+    .unwrap();
+    let open_763 = serde_json::to_vec(&json!({ "path": rec_763 })).unwrap();
+    assert_eq!(
+        request_with_body(addr, "POST", "/api/replay/open", &open_763).status,
+        200
+    );
+
+    let r_763 = request(addr, "GET", "/api/blocks", &[]);
+    assert_eq!(r_763.status, 200);
+    let v_763: Value = serde_json::from_slice(&r_763.body).unwrap();
+    assert_eq!(v_763["protocol"], 763);
+    let blocks_763 = assert_valid_blocks(&v_763);
+    assert!(
+        !blocks_763
+            .iter()
+            .any(|id| id == "minecraft:pale_oak_planks")
+    );
+    assert!(blocks_763.len() < newest_blocks.len());
+
+    // 3. Recording with unknown protocol -> falls back to newest bundled table, protocol null
+    let rec_unknown = dir.path().join("rec_unknown");
+    fs::create_dir_all(&rec_unknown).unwrap();
+    fs::write(
+        rec_unknown.join("metadata.json"),
+        br#"{"uuid":"00000000-0000-0000-0000-000000099999","name":"r99999","protocol_version":99999,"version_string":"99.0","total_ticks":4,"chunks":{}}"#,
+    )
+    .unwrap();
+    let open_unknown = serde_json::to_vec(&json!({ "path": rec_unknown })).unwrap();
+    assert_eq!(
+        request_with_body(addr, "POST", "/api/replay/open", &open_unknown).status,
+        200
+    );
+
+    let r_unknown = request(addr, "GET", "/api/blocks", &[]);
+    assert_eq!(r_unknown.status, 200);
+    let v_unknown: Value = serde_json::from_slice(&r_unknown.body).unwrap();
+    assert!(v_unknown["protocol"].is_null());
+    let blocks_unknown = assert_valid_blocks(&v_unknown);
+    assert_eq!(blocks_unknown, newest_blocks);
 }

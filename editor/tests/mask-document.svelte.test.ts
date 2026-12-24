@@ -54,6 +54,46 @@ describe('MaskDocument & EditorView interleaved undo/redo', () => {
     expect(doc.dirty).toBe(true);
   });
 
+  it('tracks block_mode and blocks across edits, auto-enables blacklist on first pick, and supports undo/redo', () => {
+    const doc = new MaskDocument();
+    expect(doc.schedule.block_mode).toBe('off');
+    expect(doc.schedule.blocks).toEqual([]);
+    expect(doc.isActive).toBe(false);
+
+    // Picking first block while off switches to blacklist
+    expect(doc.addBlock('Stone')).toBe(true);
+    expect(doc.schedule.block_mode).toBe('blacklist');
+    expect(doc.schedule.blocks).toEqual(['minecraft:stone']);
+    expect(doc.isActive).toBe(true);
+    expect(doc.dirty).toBe(true);
+
+    // Adding duplicate is a no-op
+    expect(doc.addBlock('minecraft:stone')).toBe(false);
+
+    // Adding a second block and switching mode
+    expect(doc.addBlock('create:brass_casing')).toBe(true);
+    expect(doc.setBlockMode('whitelist')).toBe(true);
+    expect(doc.schedule.blocks).toEqual(['minecraft:stone', 'create:brass_casing']);
+    expect(doc.schedule.block_mode).toBe('whitelist');
+
+    // Adding a box preserves block_mode and blocks
+    doc.addBox({ min: [0, 64, 0], max: [4, 68, 4] });
+    expect(doc.schedule.block_mode).toBe('whitelist');
+    expect(doc.schedule.blocks).toEqual(['minecraft:stone', 'create:brass_casing']);
+
+    // Remove and clear + undo
+    expect(doc.removeBlock('minecraft:stone')).toBe(true);
+    expect(doc.schedule.blocks).toEqual(['create:brass_casing']);
+    expect(doc.undo()).toBe(true);
+    expect(doc.schedule.blocks).toEqual(['minecraft:stone', 'create:brass_casing']);
+
+    expect(doc.clearBlocks()).toBe(true);
+    expect(doc.schedule.blocks).toEqual([]);
+    expect(doc.isActive).toBe(false);
+    expect(doc.undo()).toBe(true);
+    expect(doc.schedule.blocks).toEqual(['minecraft:stone', 'create:brass_casing']);
+  });
+
   it('interleaves camera track and mask undo/redo in EditorView and aggregates dirty state', () => {
     const onDirty = vi.fn();
     const view = new EditorView('test', undefined, onDirty);

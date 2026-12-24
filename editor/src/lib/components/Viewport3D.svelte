@@ -1,14 +1,10 @@
 <script lang="ts">
-  import Box from '@lucide/svelte/icons/box';
   import BoxSelect from '@lucide/svelte/icons/box-select';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Contrast from '@lucide/svelte/icons/contrast';
   import Crosshair from '@lucide/svelte/icons/crosshair';
-  import Eye from '@lucide/svelte/icons/eye';
-  import Layers from '@lucide/svelte/icons/layers';
   import Move from '@lucide/svelte/icons/move';
   import Navigation from '@lucide/svelte/icons/navigation';
-  import Plus from '@lucide/svelte/icons/plus';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Video from '@lucide/svelte/icons/video';
@@ -33,22 +29,12 @@
   const editor = getEditor();
 </script>
 
-<section class="area area-view mcr:flex mcr:min-h-0 mcr:min-w-0 mcr:flex-col mcr:overflow-hidden mcr:rounded-sm mcr:border mcr:border-border mcr:bg-card">
-  <div class="area-header mcr:flex mcr:h-8 mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border mcr:bg-popover mcr:px-2">
-    <Tip text="3D 視埠">
-      {#snippet children(props)}
-        <span {...props} class="mcr:inline-flex mcr:items-center mcr:gap-1.5 mcr:px-1 mcr:text-xs mcr:font-semibold mcr:text-foreground mcr:whitespace-nowrap">
-          <Box class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-          <span>3D 視埠</span>
-        </span>
-      {/snippet}
-    </Tip>
+<section class="area area-view mcr:flex mcr:min-h-0 mcr:min-w-0 mcr:flex-col mcr:overflow-hidden mcr:border mcr:border-border mcr:bg-card">
+  <div class="area-header mcr:flex mcr:h-7 mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border mcr:bg-popover mcr:px-2">
+    <span class="mcr:px-1 mcr:text-xs mcr:font-medium mcr:text-foreground mcr:whitespace-nowrap">3D 視埠</span>
 
     <DropdownMenu>
-      <DropdownMenuTrigger class="mcr:h-6 mcr:px-2 mcr:text-xs">
-        <Eye class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-        <span>視圖</span>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger class="mcr:h-6 mcr:px-2 mcr:text-xs">視圖</DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem data-vp-axis="+Y" onSelect={() => editor.snapViewportAxis('+Y')}>
           <span>頂視圖</span>
@@ -64,7 +50,7 @@
         </DropdownMenuItem>
         <DropdownMenuItem
           data-control="vpOrthoBtn"
-          class={editor.viewport.ortho && !editor.viewport.camera ? 'active-mode mcr:text-primary' : ''}
+          class={editor.viewport.ortho && !editor.viewport.camera ? 'active-mode mcr:font-medium mcr:text-foreground' : ''}
           onSelect={() => editor.toggleViewportOrtho()}
         >
           <span>{editor.viewport.shading ? (editor.viewport.ortho ? '切換為透視' : '切換為正交') : '透視 / 正交'}</span>
@@ -82,17 +68,12 @@
     </DropdownMenu>
 
     <DropdownMenu>
-      <DropdownMenuTrigger data-control="vpAddMenu" class="mcr:h-6 mcr:px-2 mcr:text-xs">
-        <Plus class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-        <span>新增</span>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger data-control="vpAddMenu" class="mcr:h-6 mcr:px-2 mcr:text-xs">新增</DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem data-control="addMaskBoxDraw" onSelect={() => editor.setViewportTransformMode('maskBox')}>
-          <BoxSelect class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
           <span>繪製遮罩盒（在地形上拖曳）</span>
         </DropdownMenuItem>
         <DropdownMenuItem data-control="addMaskBoxQuick" onSelect={() => editor.addMaskBoxNearCamera()}>
-          <Plus class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
           <span>於鏡頭旁新增遮罩盒</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -115,10 +96,7 @@
     <span class="mcr:flex-1"></span>
 
     <DropdownMenu>
-      <DropdownMenuTrigger class="mcr:h-6 mcr:px-2 mcr:text-xs">
-        <Layers class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-        <span>疊加</span>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger class="mcr:h-6 mcr:px-2 mcr:text-xs">疊加</DropdownMenuTrigger>
       <DropdownMenuContent align="end" class="mcr:flex mcr:min-w-[168px] mcr:flex-col mcr:gap-2 mcr:p-2.5">
         <div class="mcr:flex mcr:items-center mcr:gap-2">
           <Checkbox
@@ -211,7 +189,7 @@
         align="end"
         class="mcr:flex mcr:w-[272px] mcr:flex-col mcr:gap-2.5 mcr:p-3"
       >
-        <div class="mcr:text-[11px] mcr:font-semibold mcr:tracking-wide mcr:text-muted-foreground">視野</div>
+        <div class="mcr:text-[11px] mcr:font-medium mcr:text-muted-foreground">視野</div>
         <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
           <div class="mcr:flex mcr:items-center mcr:justify-between mcr:text-xs">
             <Label for={editor.id('viewDistance')} class="mcr:text-foreground">視野距離（區塊）</Label>
@@ -239,11 +217,11 @@
           />
           <Label for={editor.id('viewFog')} class="mcr:cursor-pointer mcr:text-xs mcr:text-foreground">迷霧</Label>
         </div>
-        <div data-control="terrainInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+        <div data-control="terrainInfo" class="mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
           {editor.viewport.terrainInfo}
         </div>
         <Separator />
-        <div class="mcr:text-[11px] mcr:font-semibold mcr:tracking-wide mcr:text-muted-foreground">算繪</div>
+        <div class="mcr:text-[11px] mcr:font-medium mcr:text-muted-foreground">算繪</div>
         <Tip text={editor.viewport.shadersDisabledReason || '開啟或關閉 Minecraft 光影包'} side="left">
           {#snippet children(props)}
             <div {...props} class={`mcr:flex mcr:items-center mcr:gap-2 ${editor.viewport.shadersDisabled ? 'mcr:opacity-60' : ''}`}>
@@ -260,31 +238,30 @@
         </Tip>
         {#if editor.viewport.shaderClientOnline && !editor.viewport.irisAvailable}
           {#if editor.canInstallShaderSupport}
-            <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-sm mcr:bg-row mcr:p-2">
+            <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
               <div data-control="shaderInfo" class="mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
                 預覽客戶端尚未安裝 Iris 光影模組
               </div>
               <Button
                 data-control="installIrisBtn"
                 type="button"
-                variant="primary"
+                variant="default"
                 size="xs"
                 class="mcr:w-full"
                 disabled={editor.viewport.shaderActionBusy !== null}
                 onclick={() => void editor.installShaderSupport()}
               >
-                <Sparkles class="mcr:h-3 mcr:w-3" />
-                <span>{editor.viewport.shaderActionBusy === 'install' ? '正在安裝 Iris…' : '安裝 Iris'}</span>
+                {editor.viewport.shaderActionBusy === 'install' ? '正在安裝 Iris…' : '安裝 Iris'}
               </Button>
             </div>
           {:else if editor.viewport.shaderInfo}
-            <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+            <div data-control="shaderInfo" class="mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
               {editor.viewport.shaderInfo}
             </div>
           {/if}
         {:else if editor.viewport.shaderClientOnline && editor.viewport.irisAvailable}
           {#if editor.viewport.shaderInfo}
-            <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+            <div data-control="shaderInfo" class="mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
               {editor.viewport.shaderInfo}
             </div>
           {/if}
@@ -314,12 +291,11 @@
               disabled={editor.viewport.shaderActionBusy !== null}
               onclick={() => void editor.importShaderPacks()}
             >
-              <Plus class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
-              <span>{editor.viewport.shaderActionBusy === 'import' ? '正在匯入光影包…' : '匯入光影包…'}</span>
+              {editor.viewport.shaderActionBusy === 'import' ? '正在匯入光影包…' : '匯入光影包…'}
             </Button>
           {/if}
         {:else if editor.viewport.shaderInfo}
-          <div data-control="shaderInfo" class="mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+          <div data-control="shaderInfo" class="mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
             {editor.viewport.shaderInfo}
           </div>
         {/if}
@@ -332,7 +308,7 @@
     <canvas data-control="viewport3d" data-terrain-info={editor.viewport.terrainInfo} tabindex="0" aria-label="3D 攝影機與場景視埠" bind:this={editor.refs.viewport3d}></canvas>
     <canvas data-control="viewportHud" aria-hidden="true" bind:this={editor.refs.viewportHud}></canvas>
     <div
-      class="toolshelf mcr:absolute mcr:left-2 mcr:top-2 mcr:z-10 mcr:flex mcr:flex-col mcr:gap-1 mcr:rounded-md mcr:border mcr:border-border-strong mcr:bg-popover/90 mcr:p-1 mcr:shadow-[0_6px_20px_#00000066] mcr:backdrop-blur-sm"
+      class="toolshelf mcr:absolute mcr:left-0 mcr:top-0 mcr:z-10 mcr:flex mcr:flex-col mcr:gap-0.5 mcr:border-r mcr:border-b mcr:border-border mcr:bg-popover mcr:p-1"
       role="toolbar"
       aria-label="工具"
     >
@@ -341,7 +317,7 @@
           <Button
             {...props}
             data-control="vpMoveTool"
-            variant={editor.viewport.move ? 'primary' : 'ghost'}
+            variant={editor.viewport.move ? 'active' : 'ghost'}
             size="icon"
             aria-label="移動工具"
             class={editor.viewport.move ? 'active-mode mcr:h-7 mcr:w-7' : 'mcr:h-7 mcr:w-7'}
@@ -356,7 +332,7 @@
           <Button
             {...props}
             data-control="vpRotateTool"
-            variant={editor.viewport.rotate ? 'primary' : 'ghost'}
+            variant={editor.viewport.rotate ? 'active' : 'ghost'}
             size="icon"
             aria-label="旋轉工具"
             class={editor.viewport.rotate ? 'active-mode mcr:h-7 mcr:w-7' : 'mcr:h-7 mcr:w-7'}
@@ -371,7 +347,7 @@
           <Button
             {...props}
             data-control="vpMaskBoxTool"
-            variant={editor.viewport.maskBox ? 'primary' : 'ghost'}
+            variant={editor.viewport.maskBox ? 'active' : 'ghost'}
             size="icon"
             aria-label="繪製遮罩盒工具"
             class={editor.viewport.maskBox ? 'active-mode mcr:h-7 mcr:w-7' : 'mcr:h-7 mcr:w-7'}
@@ -387,7 +363,7 @@
           <Button
             {...props}
             data-control="vpCamBtn"
-            variant={editor.viewport.camera ? 'primary' : 'ghost'}
+            variant={editor.viewport.camera ? 'active' : 'ghost'}
             size="icon"
             aria-label="鏡頭視角"
             class={editor.viewport.camera ? 'active-mode mcr:h-7 mcr:w-7' : 'mcr:h-7 mcr:w-7'}

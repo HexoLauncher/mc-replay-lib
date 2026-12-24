@@ -31,12 +31,15 @@ export class ReplayData {
   summary = $state.raw<ReplaySummary | null>(null);
   markers = $state.raw<ReplayMarker[]>([]);
   liveEntities = $state.raw<ReplayEntity[]>([]);
+  blockCatalog = $state.raw<string[]>([]);
+  blockCatalogProtocol = $state<number | null>(null);
 
   #entityFetchTimer: ReturnType<typeof setTimeout> | null = null;
   #entityAbort: AbortController | null = null;
   #inflightReplayMs: number | null = null;
   #pendingReplayMs: number | null = null;
   #lastFetchedReplayMs = -1;
+  #blockCatalogKey = '';
   #work = new AbortController();
 
   /** Red chip only when the local service is known to be unreachable; nothing while online or unknown. */
@@ -79,10 +82,40 @@ export class ReplayData {
     this.#work.abort();
     this.#work = new AbortController();
     this.clearEntityFetchTimer();
+    const prevKey = this.#blockCatalogKey;
+    const nextKey = `${summary.path}|${summary.protocol ?? ''}`;
+    if (prevKey && prevKey !== nextKey) {
+      this.blockCatalog = [];
+      this.blockCatalogProtocol = null;
+      this.#blockCatalogKey = '';
+    }
     this.summary = summary;
     this.markers = clone(summary.markers ?? []);
     this.liveEntities = [];
     this.#lastFetchedReplayMs = -1;
+  }
+
+  async loadBlockCatalog(
+    backend: Pick<EditorBackend, 'getBlocks'>,
+    lifecycleSignal: AbortSignal,
+  ) {
+    if (!backend.getBlocks || !this.summary || lifecycleSignal.aborted) return;
+    const requestedSummary = this.summary;
+    const key = `${requestedSummary.path}|${requestedSummary.protocol ?? ''}`;
+    if (this.#blockCatalogKey === key && this.blockCatalog.length > 0) return;
+    const combinedSignal = AbortSignal.any([this.#work.signal, lifecycleSignal]);
+    try {
+      const res = await backend.getBlocks(combinedSignal);
+      if (combinedSignal.aborted || requestedSummary !== this.summary) return;
+      const list = Array.isArray(res?.blocks)
+        ? res.blocks.filter((b): b is string => typeof b === 'string')
+        : [];
+      this.blockCatalog = list;
+      this.blockCatalogProtocol = typeof res?.protocol === 'number' ? res.protocol : null;
+      this.#blockCatalogKey = key;
+    } catch {
+      // On failure, free-text entry still works.
+    }
   }
 
   setMarkers(next: ReplayMarker[]) {

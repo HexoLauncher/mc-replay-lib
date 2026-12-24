@@ -5,7 +5,7 @@
 
   let {
     ref = $bindable(null),
-    sideOffset = 4,
+    sideOffset = 2,
     align = 'start',
     preventScroll = false,
     class: className,
@@ -23,7 +23,7 @@
     {align}
     {preventScroll}
     class={cn(
-      'mcr:z-50 mcr:min-w-[196px] mcr:overflow-hidden mcr:rounded-md mcr:border mcr:border-border-strong mcr:bg-popover mcr:p-1 mcr:text-popover-foreground mcr:shadow-[0_6px_20px_#00000066] mcr:focus-visible:outline-none',
+      'mcr:z-50 mcr:min-w-[196px] mcr:overflow-hidden mcr:rounded-md mcr:border mcr:border-border-strong mcr:bg-popover mcr:p-1 mcr:text-popover-foreground mcr:shadow-[0_6px_18px_#00000080] mcr:focus-visible:outline-none',
       className,
     )}
     {...restProps}

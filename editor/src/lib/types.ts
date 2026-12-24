@@ -102,6 +102,13 @@ export interface MaskBox {
 export interface MaskSchedule {
   mode: MaskMode;
   boxes: MaskBox[];
+  block_mode?: MaskMode;
+  blocks?: string[];
+}
+
+export interface NormalizedMaskSchedule extends MaskSchedule {
+  block_mode: MaskMode;
+  blocks: string[];
 }
 
 export interface BridgeMaskBox {
@@ -110,18 +117,37 @@ export interface BridgeMaskBox {
   to_ms: number | null;
 }
 
+export interface BridgeMaskBlocksRequest {
+  mode: Exclude<MaskMode, 'off'>;
+  ids: string[];
+}
+
 export interface BridgeMaskRequest {
   mode: MaskMode;
   boxes: BridgeMaskBox[];
+  blocks?: BridgeMaskBlocksRequest;
+}
+
+export interface BridgeMaskBlocksStatus {
+  mode: MaskMode;
+  ids: number;
+  unknown?: string[];
 }
 
 export interface BridgeMaskStatus {
   ok?: boolean;
   mode: MaskMode;
   boxes: BridgeMaskBox[];
+  blocks?: BridgeMaskBlocksStatus;
   active?: number[];
   hidden?: number;
   available?: boolean;
+}
+
+export interface BlocksCatalogResponse {
+  ok?: true;
+  protocol: number | null;
+  blocks: string[];
 }
 
 export type ExportStateName =

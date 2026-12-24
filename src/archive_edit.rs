@@ -1,7 +1,7 @@
 //! Non-destructive editing, write-back, and clip trimming for ReplayMod (`.mcpr`)
 //! and Flashback (`.zip` / directory) recordings.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -83,13 +83,57 @@ pub struct MaskSchedule {
     pub mode: MaskMode,
     #[serde(default)]
     pub boxes: Vec<MaskBox>,
+    #[serde(default)]
+    pub block_mode: MaskMode,
+    #[serde(default)]
+    pub blocks: Vec<String>,
+}
+
+fn normalize_block_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = if trimmed.contains(':') {
+        trimmed
+    } else {
+        format!("minecraft:{trimmed}")
+    };
+    let (namespace, path) = candidate.split_once(':')?;
+    if namespace.is_empty() || path.is_empty() {
+        return None;
+    }
+    if !namespace
+        .bytes()
+        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-'))
+    {
+        return None;
+    }
+    if !path
+        .bytes()
+        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'/' | b'-'))
+    {
+        return None;
+    }
+    Some(candidate)
 }
 
 impl MaskSchedule {
     pub fn normalized(&self) -> Self {
+        let mut seen = HashSet::new();
+        let mut blocks = Vec::new();
+        for raw in &self.blocks {
+            if let Some(id) = normalize_block_id(raw)
+                && seen.insert(id.clone())
+            {
+                blocks.push(id);
+            }
+        }
         Self {
             mode: self.mode,
             boxes: self.boxes.iter().map(MaskBox::normalized).collect(),
+            block_mode: self.block_mode,
+            blocks,
         }
     }
 }
@@ -933,12 +977,29 @@ mod tests {
                     enabled: false,
                 },
             ],
+            block_mode: MaskMode::Whitelist,
+            blocks: vec![
+                "  Stone  ".into(),
+                "Mod_A-1.0:dir/sub_block-2.0".into(),
+                "minecraft:stone".into(),
+                "bad/ns:stone".into(),
+                "dirt".into(),
+            ],
         };
         let expected = sample_mask.normalized();
         assert_eq!(expected.boxes[0].min, [-2, 64, -5]);
         assert_eq!(expected.boxes[0].max, [10, 80, 12]);
         assert_eq!(expected.boxes[0].from_ms, Some(1500));
         assert_eq!(expected.boxes[0].to_ms, Some(4000));
+        assert_eq!(expected.block_mode, MaskMode::Whitelist);
+        assert_eq!(
+            expected.blocks,
+            vec![
+                "minecraft:stone",
+                "mod_a-1.0:dir/sub_block-2.0",
+                "minecraft:dirt",
+            ]
+        );
 
         // 1. Replay Mod .mcpr
         let mcpr_src = dir.path().join("in.mcpr");
@@ -1024,6 +1085,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(archive.mask_schedule(), None);
+    }
+
+    #[test]
+    fn mask_schedule_normalizes_blocks_and_reads_legacy_json() {
+        // Legacy mask.json without block_mode / blocks loads with defaults
+        let legacy: MaskSchedule = serde_json::from_str(
+            r#"{"mode":"blacklist","boxes":[{"id":"b1","name":"A","min":[0,60,0],"max":[4,70,4]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.mode, MaskMode::Blacklist);
+        assert_eq!(legacy.block_mode, MaskMode::Off);
+        assert!(legacy.blocks.is_empty());
+        assert_eq!(legacy.boxes.len(), 1);
+
+        // Normalization: trim, lowercase, default minecraft:, regex validation, dedupe preserving order
+        let raw = MaskSchedule {
+            mode: MaskMode::Off,
+            boxes: vec![],
+            block_mode: MaskMode::Blacklist,
+            blocks: vec![
+                "  Oak_Planks \t".into(),
+                "MOD:Custom/Block_1-2.3".into(),
+                "minecraft:oak_planks".into(),
+                "".into(),
+                "   ".into(),
+                ":no_ns".into(),
+                "minecraft:".into(),
+                "a:b:c".into(),
+                "bad/ns:block".into(),
+                "minecraft:stone[facing=north]".into(),
+                "minecraft:has space".into(),
+                "mod:custom/block_1-2.3".into(),
+                "STONE".into(),
+            ],
+        };
+        let normalized = raw.normalized();
+        assert_eq!(normalized.block_mode, MaskMode::Blacklist);
+        assert_eq!(
+            normalized.blocks,
+            vec![
+                "minecraft:oak_planks",
+                "mod:custom/block_1-2.3",
+                "minecraft:stone",
+            ]
+        );
+
+        // JSON roundtrip preserves block_mode and blocks
+        let encoded = serde_json::to_string(&normalized).unwrap();
+        let decoded: MaskSchedule = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, normalized);
     }
 
     #[test]

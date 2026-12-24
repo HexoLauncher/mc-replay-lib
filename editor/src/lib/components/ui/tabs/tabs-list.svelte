@@ -11,6 +11,6 @@
 
 <TabsPrimitive.List
   bind:ref
-  class={cn('mcr:inline-flex mcr:items-center mcr:gap-1 mcr:bg-muted mcr:p-1', className)}
+  class={cn('mcr:inline-flex mcr:h-7 mcr:shrink-0 mcr:items-center mcr:gap-0 mcr:border-b mcr:border-border mcr:bg-popover mcr:px-2', className)}
   {...restProps}
 />

@@ -1,19 +1,107 @@
 import type { HttpApiError } from '../backend.js';
 import type {
   BridgeMaskRequest,
+  BridgeMaskStatus,
   MaskBox,
   MaskMode,
   MaskSchedule,
+  NormalizedMaskSchedule,
   Vec3,
 } from '../types.js';
 
 const VALID_MODES = new Set<MaskMode>(['off', 'blacklist', 'whitelist']);
+const BLOCK_ID_RE = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
+const WORD_DELIMITERS = new Set(['_', ':', '.', '/', '-']);
 
-export function emptyMaskSchedule(): MaskSchedule {
-  return { mode: 'off', boxes: [] };
+export function emptyMaskSchedule(): NormalizedMaskSchedule {
+  return { mode: 'off', boxes: [], block_mode: 'off', blocks: [] };
 }
 
-export function cloneMaskSchedule(schedule: MaskSchedule): MaskSchedule {
+export function normalizeBlockId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let id = raw.trim().toLowerCase();
+  if (!id) return null;
+  if (!id.includes(':')) id = `minecraft:${id}`;
+  return BLOCK_ID_RE.test(id) ? id : null;
+}
+
+export function normalizeBlockList(blocks: readonly unknown[] | null | undefined): string[] {
+  if (!Array.isArray(blocks)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of blocks) {
+    const id = normalizeBlockId(raw);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
+export function formatBlockDisplay(id: string): string {
+  return id.startsWith('minecraft:') ? id.slice('minecraft:'.length) : id;
+}
+
+export interface BlockSearchResult {
+  matches: string[];
+  total: number;
+  customCandidate: string | null;
+}
+
+function hasWordStartMatch(text: string, query: string): boolean {
+  let idx = text.indexOf(query);
+  while (idx !== -1) {
+    if (idx > 0 && WORD_DELIMITERS.has(text[idx - 1])) return true;
+    idx = text.indexOf(query, idx + 1);
+  }
+  return false;
+}
+
+function matchRank(id: string, query: string): number {
+  const full = id.toLowerCase();
+  const display = formatBlockDisplay(full);
+  if (display === query || full === query) return 0;
+  if (display.startsWith(query) || full.startsWith(query)) return 1;
+  if (hasWordStartMatch(display, query) || hasWordStartMatch(full, query)) return 2;
+  if (display.includes(query) || full.includes(query)) return 3;
+  return -1;
+}
+
+export function searchBlocks(
+  catalog: readonly string[],
+  rawQuery: string,
+  limit = 100,
+): BlockSearchResult {
+  const trimmed = rawQuery.trim().toLowerCase();
+  if (!trimmed) {
+    return {
+      matches: catalog.slice(0, limit),
+      total: catalog.length,
+      customCandidate: null,
+    };
+  }
+  const query = trimmed.replace(/\s+/g, '_');
+  const buckets: [string[], string[], string[], string[]] = [[], [], [], []];
+  for (const id of catalog) {
+    const rank = matchRank(id, query);
+    if (rank >= 0) buckets[rank].push(id);
+  }
+  const all = [...buckets[0], ...buckets[1], ...buckets[2], ...buckets[3]];
+  if (all.length > 0) {
+    return {
+      matches: all.slice(0, limit),
+      total: all.length,
+      customCandidate: null,
+    };
+  }
+  return {
+    matches: [],
+    total: 0,
+    customCandidate: normalizeBlockId(query),
+  };
+}
+
+export function cloneMaskSchedule(schedule: MaskSchedule): NormalizedMaskSchedule {
   return {
     mode: schedule.mode,
     boxes: schedule.boxes.map(box => ({
@@ -25,6 +113,8 @@ export function cloneMaskSchedule(schedule: MaskSchedule): MaskSchedule {
       to_ms: box.to_ms,
       enabled: box.enabled,
     })),
+    block_mode: VALID_MODES.has(schedule.block_mode as MaskMode) ? (schedule.block_mode as MaskMode) : 'off',
+    blocks: Array.isArray(schedule.blocks) ? [...schedule.blocks] : [],
   };
 }
 
@@ -67,14 +157,32 @@ export function normalizeMaskBox(box: Partial<MaskBox> & { min: Vec3; max: Vec3 
   };
 }
 
-export function normalizeMaskSchedule(schedule: Partial<MaskSchedule> | null | undefined): MaskSchedule {
+export function normalizeMaskSchedule(schedule: Partial<MaskSchedule> | null | undefined): NormalizedMaskSchedule {
   if (!schedule || typeof schedule !== 'object') return emptyMaskSchedule();
   const mode: MaskMode = VALID_MODES.has(schedule.mode as MaskMode) ? (schedule.mode as MaskMode) : 'off';
   const rawBoxes = Array.isArray(schedule.boxes) ? schedule.boxes : [];
   const boxes = rawBoxes
     .filter((b): b is MaskBox => Boolean(b && Array.isArray(b.min) && Array.isArray(b.max) && b.min.length === 3 && b.max.length === 3))
     .map((b, idx) => normalizeMaskBox(b, idx));
-  return { mode, boxes };
+  const block_mode: MaskMode = VALID_MODES.has(schedule.block_mode as MaskMode) ? (schedule.block_mode as MaskMode) : 'off';
+  const blocks = normalizeBlockList(schedule.blocks);
+  return { mode, boxes, block_mode, blocks };
+}
+
+/**
+ * Shared predicate for whether a `MaskSchedule` can hide any blocks under the
+ * contract semantics (accounting for both region boxes and the block-type list).
+ */
+export function hasActiveMask(schedule: Partial<MaskSchedule> | null | undefined): boolean {
+  const normalized = normalizeMaskSchedule(schedule);
+  if (normalized.block_mode !== 'off' && normalized.blocks.length === 0) {
+    return false;
+  }
+  const effectiveMode: MaskMode = normalized.boxes.length === 0 ? 'off' : normalized.mode;
+  if (effectiveMode === 'off') {
+    return normalized.block_mode !== 'off' && normalized.blocks.length > 0;
+  }
+  return normalized.boxes.some(box => box.enabled);
 }
 
 /**
@@ -98,24 +206,69 @@ export function activeBoxes(schedule: MaskSchedule, tMs: number): MaskBox[] {
 }
 
 /**
- * Converts an editor `MaskSchedule` into the bridge `POST /mask` payload.
- * Disabled boxes are omitted; when `mode === 'off'`, an empty box list is sent.
+ * Converts an editor `MaskSchedule` into the bridge `POST /mask` payload:
+ * - No boxes exist at all -> send `mode: "off"`, `boxes: []`.
+ * - Boxes exist but all disabled -> keep `mode` and send `boxes: []`.
+ * - Block filter active (`block_mode !== 'off'`) -> attach `blocks: { mode, ids }`.
  */
 export function toBridgeMaskPayload(schedule: MaskSchedule): BridgeMaskRequest {
   const normalized = normalizeMaskSchedule(schedule);
-  if (normalized.mode === 'off') {
-    return { mode: 'off', boxes: [] };
-  }
-  return {
-    mode: normalized.mode,
-    boxes: normalized.boxes
+  const mode: MaskMode = normalized.boxes.length === 0 ? 'off' : normalized.mode;
+  const boxes = mode === 'off'
+    ? []
+    : normalized.boxes
       .filter(box => box.enabled)
       .map(box => ({
-        box: [box.min[0], box.min[1], box.min[2], box.max[0], box.max[1], box.max[2]],
+        box: [box.min[0], box.min[1], box.min[2], box.max[0], box.max[1], box.max[2]] as [
+          number, number, number, number, number, number,
+        ],
         from_ms: box.from_ms,
         to_ms: box.to_ms,
-      })),
-  };
+      }));
+  const payload: BridgeMaskRequest = { mode, boxes };
+  if (normalized.block_mode !== 'off') {
+    payload.blocks = {
+      mode: normalized.block_mode,
+      ids: [...normalized.blocks],
+    };
+  }
+  return payload;
+}
+
+export interface MaskResponseFeedback {
+  error: string | null;
+  unsupported: boolean;
+  hidden: number | null;
+}
+
+/**
+ * Checks a `POST /mask` response against the sent payload:
+ * - If a block filter was sent and the response lacks a `blocks` object (old bridge),
+ *   marks `unsupported: true` with an upgrade message.
+ * - If `blocks.unknown` is non-empty, reports the unknown block IDs.
+ */
+export function inspectBridgeMaskResponse(
+  payload: BridgeMaskRequest,
+  response: BridgeMaskStatus | null | undefined,
+): MaskResponseFeedback {
+  const hidden = typeof response?.hidden === 'number' ? response.hidden : null;
+  if (payload.blocks) {
+    if (!response || typeof response.blocks !== 'object' || response.blocks === null) {
+      return {
+        error: '此預覽客戶端不支援方塊名單，請更新 mc-replay-bridge',
+        unsupported: true,
+        hidden,
+      };
+    }
+    if (Array.isArray(response.blocks.unknown) && response.blocks.unknown.length > 0) {
+      return {
+        error: `此版本沒有這些方塊：${response.blocks.unknown.join(', ')}`,
+        unsupported: false,
+        hidden,
+      };
+    }
+  }
+  return { error: null, unsupported: false, hidden };
 }
 
 export interface MaskPushErrorInfo {

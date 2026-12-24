@@ -17,14 +17,14 @@
   bind:checked
   bind:indeterminate
   class={cn(
-    'mcr:peer mcr:inline-flex mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:items-center mcr:justify-center mcr:rounded-[4px] mcr:border mcr:border-border-strong mcr:bg-input mcr:text-foreground mcr:transition-colors mcr:cursor-pointer mcr:hover:border-muted-foreground mcr:focus-visible:outline-none mcr:focus-visible:ring-2 mcr:focus-visible:ring-ring mcr:disabled:cursor-not-allowed mcr:disabled:opacity-50 mcr:data-[state=checked]:border-muted-foreground mcr:data-[state=checked]:bg-secondary-hover',
+    'mcr:peer mcr:inline-flex mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:items-center mcr:justify-center mcr:rounded-[2px] mcr:border mcr:border-border-strong mcr:bg-input mcr:text-foreground mcr:transition-colors mcr:cursor-pointer mcr:hover:border-muted-foreground mcr:focus-visible:outline-none mcr:focus-visible:ring-1 mcr:focus-visible:ring-ring mcr:disabled:cursor-not-allowed mcr:disabled:opacity-50 mcr:data-[state=checked]:border-border-strong mcr:data-[state=checked]:bg-accent',
     className,
   )}
   {...restProps}
 >
   {#snippet children({ checked: isChecked })}
     {#if isChecked}
-      <Check class="mcr:h-2.5 mcr:w-2.5 mcr:stroke-[3]" />
+      <Check class="mcr:h-2.5 mcr:w-2.5 mcr:stroke-[2.5]" />
     {/if}
   {/snippet}
 </CheckboxPrimitive.Root>

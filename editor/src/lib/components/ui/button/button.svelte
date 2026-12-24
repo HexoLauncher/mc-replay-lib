@@ -2,20 +2,20 @@
   import { tv, type VariantProps } from 'tailwind-variants';
 
   export const buttonVariants = tv({
-    base: 'mcr:inline-flex mcr:items-center mcr:justify-center mcr:gap-1.5 mcr:whitespace-nowrap mcr:rounded-sm mcr:text-[12px] mcr:font-medium mcr:transition-[background-color,color,border-color,box-shadow] mcr:duration-150 mcr:cursor-pointer mcr:select-none mcr:focus-visible:outline-none mcr:focus-visible:ring-2 mcr:focus-visible:ring-ring mcr:disabled:pointer-events-none mcr:disabled:opacity-45 mcr:disabled:cursor-default',
+    base: 'mcr:inline-flex mcr:items-center mcr:justify-center mcr:gap-1.5 mcr:whitespace-nowrap mcr:rounded-sm mcr:text-[12px] mcr:font-normal mcr:transition-[background-color,color,border-color] mcr:duration-100 mcr:cursor-pointer mcr:select-none mcr:focus-visible:outline-none mcr:focus-visible:ring-1 mcr:focus-visible:ring-ring mcr:disabled:pointer-events-none mcr:disabled:opacity-45 mcr:disabled:cursor-default',
     variants: {
       variant: {
-        default: 'mcr:bg-secondary mcr:text-secondary-foreground mcr:border mcr:border-border mcr:hover:bg-secondary-hover mcr:active:bg-secondary-active',
-        primary: 'mcr:bg-primary mcr:text-primary-foreground mcr:font-semibold mcr:border mcr:border-transparent mcr:hover:bg-primary-hover mcr:hover:shadow-[0_0_0_3px_var(--mcr-primary-soft)] mcr:active:bg-primary-active',
-        secondary: 'mcr:bg-card mcr:text-card-foreground mcr:border mcr:border-border mcr:hover:bg-secondary-hover',
-        outline: 'mcr:bg-transparent mcr:text-foreground mcr:border mcr:border-border-strong mcr:hover:bg-secondary-hover',
-        ghost: 'mcr:bg-transparent mcr:text-foreground mcr:border mcr:border-transparent mcr:hover:bg-secondary/70 mcr:active:bg-secondary',
-        destructive: 'mcr:bg-destructive mcr:text-destructive-foreground mcr:font-semibold mcr:border mcr:border-transparent mcr:hover:opacity-90',
+        default: 'mcr:bg-secondary mcr:text-secondary-foreground mcr:border mcr:border-border-strong/50 mcr:hover:bg-secondary-hover mcr:active:bg-secondary-active',
+        active: 'mcr:bg-accent mcr:text-accent-foreground mcr:border mcr:border-border-strong mcr:hover:bg-secondary-hover',
+        primary: 'mcr:bg-primary mcr:text-primary-foreground mcr:font-medium mcr:border mcr:border-transparent mcr:hover:bg-primary-hover mcr:active:bg-primary-active',
+        secondary: 'mcr:bg-card mcr:text-card-foreground mcr:border mcr:border-border-strong/40 mcr:hover:bg-secondary-hover',
+        ghost: 'mcr:bg-transparent mcr:text-muted-foreground mcr:border mcr:border-transparent mcr:hover:bg-secondary mcr:hover:text-foreground mcr:active:bg-secondary-active',
+        destructive: 'mcr:bg-destructive mcr:text-destructive-foreground mcr:font-medium mcr:border mcr:border-transparent mcr:hover:opacity-90',
       },
       size: {
         xs: 'mcr:h-6 mcr:px-2 mcr:text-[11px]',
-        sm: 'mcr:h-7 mcr:px-2.5 mcr:text-[12px]',
-        default: 'mcr:h-8 mcr:px-3 mcr:text-[12px]',
+        sm: 'mcr:h-[26px] mcr:px-2.5 mcr:text-[12px]',
+        default: 'mcr:h-7 mcr:px-3 mcr:text-[12px]',
         icon: 'mcr:h-6 mcr:w-6 mcr:p-0',
       },
     },

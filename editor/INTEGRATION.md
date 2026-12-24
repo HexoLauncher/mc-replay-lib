@@ -155,7 +155,7 @@ export interface ReplayEditorProps {
 }
 ```
 
-- `backend`：與本地 Rust server 溝通的介面，可用 `createHttpBackend(baseUrl)` 建立；內含預覽遮罩與影片輸出代理方法（`getMask`、`setMask`、`reopenPreview`、`startExport`、`exportStatus`、`cancelExport`）。`demoTrack` 為可選方法，未實作或伺服器回傳 404（例如 `demo_root: None`）時自動改用套件內建的 `camera_free_12s.json`。另提供可選的 `pickSavePath?(suggestedPath: string): Promise<string | null>`，宿主（例如 Tauri 透過 `@tauri-apps/plugin-dialog`）覆寫後，「算繪動畫…」對話框的輸出路徑欄會顯示「瀏覽…」按鈕。
+- `backend`：與本地 Rust server 溝通的介面，可用 `createHttpBackend(baseUrl)` 建立；內含預覽遮罩、方塊清單與影片輸出代理方法（`getMask`、`setMask`、`getBlocks`、`reopenPreview`、`startExport`、`exportStatus`、`cancelExport`）。`getBlocks` 與 `demoTrack` 為可選方法，未實作或請求失敗時，方塊名單仍支援手動輸入方塊 ID，而 `demoTrack` 在 `/demo/camera_free_12s.json` 回傳 404（例如 `demo_root: None`）時會自動改用套件內建的 `camera_free_12s.json`。另提供可選的 `pickSavePath?(suggestedPath: string): Promise<string | null>`，宿主（例如 Tauri 透過 `@tauri-apps/plugin-dialog`）覆寫後，「算繪動畫…」對話框的輸出路徑欄會顯示「瀏覽…」按鈕。
 - `recordingPath?`：掛載時自動呼叫後端開啟指定錄影檔；省略時沿用後端既有 session 摘要。
 - `storageKey?`：版面與視埠設定的 `localStorage` 前綴；省略時使用該實例記憶體設定。
 - `autofocus?`：預設為 `true`，掛載後以 `preventScroll: true` 聚焦編輯器根節點，使載入完成即可按 `Space` 等快捷鍵操作；多實例並排時設為 `false` 以免搶奪焦點。宿主焦點於外部控制項時仍不攔截快捷鍵。
@@ -176,25 +176,26 @@ import 'mc-replay-editor/styles.css';
 import { ReplayEditor, createHttpBackend } from 'mc-replay-editor';
 ```
 
-- **Portal 隔離**：下拉選單（`DropdownMenu`）、`Select`、`Dialog` 與 `Tooltip` 都會掛載在編輯器根節點內的 `.mcr-portal-root`，自動繼承 `.mcr-editor` 上的 `--mcr-*` 變數覆寫，並在元件卸載時一併清除，不污染宿主 `document.body`。
+- **Portal 隔離**：下拉選單（`DropdownMenu`）、`Select`、`Combobox`、`Dialog` 與 `Tooltip` 都會掛載在編輯器根節點內的 `.mcr-portal-root`，自動繼承 `.mcr-editor` 上的 `--mcr-*` 變數覆寫，並在元件卸載時一併清除，不污染宿主 `document.body`。
 
 ### 覆寫主題變數
 
-預設配色已對齊 HexoLauncher 深色主題。若要在特定宿主或頁面調整色系，只需在 `.mcr-editor`（或外層容器指定 `.my-host .mcr-editor`）覆寫以下 `--mcr-*` 變數：
+預設配色採中性深灰調（無偏色、低裝飾、2px 扁平圓角）。若要在特定宿主或頁面調整色系，只需在 `.mcr-editor`（或外層容器指定 `.my-host .mcr-editor`）覆寫以下 `--mcr-*` 變數：
 
-| 變數 | 用途 | 預設值（HexoLauncher） |
+| 變數 | 用途 | 預設值 |
 | --- | --- | --- |
-| `--mcr-background` / `--mcr-foreground` | 主底色（頂列、狀態列、溝槽）與主文字 | `#251d20` / `#e8e8e8` |
-| `--mcr-card` / `--mcr-card-foreground` | 區域面板底色與文字 | `#2e272a` / `#e8e8e8` |
-| `--mcr-popover` / `--mcr-popover-foreground` | 標頭列、浮動選單與對話框底色 | `#2d2528` / `#e8e8e8` |
-| `--mcr-muted` / `--mcr-muted-foreground` / `--mcr-faint` | 摺疊分組卡片、次要與最淡文字 | `#282023` / `#9e9a9c` / `#878385` |
-| `--mcr-surface-row` / `--mcr-input` | 列表列／空舞台底色與輸入框底色 | `#221a1e` / `#21191c` |
-| `--mcr-secondary` / `--mcr-secondary-hover` / `--mcr-secondary-active` | 一般按鈕與控制項表面 | `#352e31` / `#40393c` / `#2b2326` |
-| `--mcr-border` / `--mcr-border-strong` | 區塊邊框與強調邊框 | `#342d30` / `#433c3f` |
-| `--mcr-primary` / `--mcr-primary-hover` / `--mcr-primary-active` / `--mcr-primary-soft` / `--mcr-primary-foreground` | 主要動作、選中分頁／模式與焦點色 | `#e5343f` / `#ea5962` / `#c02c35` / `rgb(229 52 63 / 0.13)` / `#fdf1f2` |
-| `--mcr-ring` | 鍵盤焦點環顏色 | `rgb(229 52 63 / 0.42)` |
-| `--mcr-destructive` / `--mcr-destructive-foreground` / `--mcr-warning` | 危險／錯誤與警告狀態色 | `#ff6b6b` / `#2a0b0b` / `#ffa347` |
-| `--mcr-radius` | 基準圓角 | `7px` |
+| `--mcr-background` / `--mcr-foreground` | 主底色（頂列、狀態列、溝槽）與主文字 | `#141416` / `#d2d2d4` |
+| `--mcr-card` / `--mcr-card-foreground` | 區域面板底色與文字 | `#212124` / `#d2d2d4` |
+| `--mcr-popover` / `--mcr-popover-foreground` | 標頭列、浮動選單與對話框底色 | `#28282c` / `#d2d2d4` |
+| `--mcr-muted` / `--mcr-muted-foreground` / `--mcr-faint` | 次要表面、次要與最淡文字 | `#212124` / `#929298` / `#77777d` |
+| `--mcr-surface-row` / `--mcr-input` | 列表列／空舞台底色與輸入框底色 | `#18181a` / `#18181a` |
+| `--mcr-secondary` / `--mcr-secondary-hover` / `--mcr-secondary-active` | 一般按鈕與控制項表面 | `#323236` / `#3c3c41` / `#2a2a2e` |
+| `--mcr-accent` / `--mcr-accent-foreground` | 選取／作用中項目之中性強調填色 | `#3a3a40` / `#d2d2d4` |
+| `--mcr-border` / `--mcr-border-strong` | 區塊邊框與強調邊框 | `#0e0e10` / `#46464c` |
+| `--mcr-primary` / `--mcr-primary-hover` / `--mcr-primary-active` / `--mcr-primary-soft` / `--mcr-primary-foreground` | 錄製鍵、對話框主要確認鍵與錯誤／破壞性強調色 | `#d9443c` / `#e0554d` / `#b83730` / `rgb(217 68 60 / 0.14)` / `#f4f4f6` |
+| `--mcr-ring` | 鍵盤焦點 1px 中性外框色 | `#8a8a92` |
+| `--mcr-destructive` / `--mcr-destructive-foreground` / `--mcr-warning` / `--mcr-success` | 錯誤、警告與連線狀態點色 | `#d9443c` / `#f4f4f6` / `#d4963c` / `#46c878` |
+| `--mcr-radius` | 基準圓角 | `2px` |
 
 ### 在 HexoLauncher 動態跟隨 `--color-*` 主題
 

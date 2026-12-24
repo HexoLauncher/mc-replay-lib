@@ -135,3 +135,20 @@ test('revealPath posts JSON path to /api/reveal and surfaces errors', async () =
     status: 404,
   });
 });
+
+test('getBlocks fetches /api/blocks catalog', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({
+    protocol: 775,
+    blocks: ['minecraft:acacia_button', 'minecraft:stone'],
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const backend = createHttpBackend('http://127.0.0.1:7878');
+  const { signal } = new AbortController();
+
+  const res = await backend.getBlocks?.(signal);
+  expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:7878/api/blocks', { signal });
+  expect(res).toEqual({
+    protocol: 775,
+    blocks: ['minecraft:acacia_button', 'minecraft:stone'],
+  });
+});

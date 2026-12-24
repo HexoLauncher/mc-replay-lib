@@ -7,7 +7,7 @@ import { createTerrainController } from './terrain-controller.js';
 import { bindEditorShortcuts } from './editor-shortcuts.js';
 import { editorStorage } from './editor-storage.js';
 import { createRecordingActions } from './recording-actions.js';
-import { classifyMaskError, toBridgeMaskPayload } from '../core/mask.js';
+import { classifyMaskError, hasActiveMask, inspectBridgeMaskResponse, toBridgeMaskPayload } from '../core/mask.js';
 import {
   clone,
   fromMinecraftAngles,
@@ -97,6 +97,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
     resetPreview();
     terrain.reset();
     replayData.applySummary(summary);
+    void replayData.loadBlockCatalog(backend, signal);
     if (autoUseTrack) {
       maskDocument.load(summary.mask ?? null);
       view.selectionKind = 'keyframe';
@@ -371,7 +372,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
         if (!backend.setMask || !online || !summary || exporting) return;
         const payload = toBridgeMaskPayload(maskSchedule);
         const key = `${summary.path}|${JSON.stringify(payload)}`;
-        const isEmptyOff = payload.mode === 'off' && payload.boxes.length === 0;
+        const isEmptyOff = !hasActiveMask(maskSchedule) && payload.mode === 'off' && payload.boxes.length === 0 && !payload.blocks;
         if (isEmptyOff && !maskPushedOnce) return;
         if (key === lastPushedMaskKey) return;
 
@@ -387,11 +388,7 @@ export function createEditor(root, view, backend, { recordingPath, storageKey, o
             if (signal.aborted || controller.signal.aborted) return;
             maskPushedOnce = true;
             lastPushedMaskKey = key;
-            maskDocument.setBridgeFeedback({
-              error: null,
-              unsupported: false,
-              hidden: typeof res?.hidden === 'number' ? res.hidden : null,
-            });
+            maskDocument.setBridgeFeedback(inspectBridgeMaskResponse(payload, res));
             invalidatePreview();
             view.requestPreviewRefresh();
           } catch (err) {

@@ -6,10 +6,10 @@
 @theme {
   --font-sans: 'Inter', 'Segoe UI', 'Noto Sans TC', 'Microsoft JhengHei', system-ui, sans-serif;
   --font-mono: Consolas, 'Cascadia Mono', ui-monospace, monospace;
-  --radius-sm: 5px;
-  --radius-md: 7px;
-  --radius-lg: 11px;
-  --radius-xl: 15px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
 }
 
 @theme inline {
@@ -46,38 +46,39 @@
 
 @layer base {
   .mcr-editor {
-    --mcr-background: #251d20;
-    --mcr-foreground: #e8e8e8;
-    --mcr-card: #2e272a;
-    --mcr-card-foreground: #e8e8e8;
-    --mcr-popover: #2d2528;
-    --mcr-popover-foreground: #e8e8e8;
-    --mcr-primary: #e5343f;
-    --mcr-primary-hover: #ea5962;
-    --mcr-primary-active: #c02c35;
-    --mcr-primary-soft: rgb(229 52 63 / 0.13);
-    --mcr-primary-foreground: #fdf1f2;
-    --mcr-secondary: #352e31;
-    --mcr-secondary-hover: #40393c;
-    --mcr-secondary-active: #2b2326;
-    --mcr-secondary-foreground: #e8e8e8;
-    --mcr-muted: #282023;
-    --mcr-muted-foreground: #9e9a9c;
-    --mcr-faint: #878385;
-    --mcr-accent: #40393c;
-    --mcr-accent-foreground: #e8e8e8;
-    --mcr-destructive: #ff6b6b;
-    --mcr-destructive-foreground: #2a0b0b;
-    --mcr-warning: #ffa347;
+    --mcr-background: #141416;
+    --mcr-foreground: #d2d2d4;
+    --mcr-card: #212124;
+    --mcr-card-foreground: #d2d2d4;
+    --mcr-popover: #28282c;
+    --mcr-popover-foreground: #d2d2d4;
+    --mcr-primary: #d9443c;
+    --mcr-primary-hover: #e0554d;
+    --mcr-primary-active: #b83730;
+    --mcr-primary-soft: rgb(217 68 60 / 0.14);
+    --mcr-primary-foreground: #f4f4f6;
+    --mcr-secondary: #323236;
+    --mcr-secondary-hover: #3c3c41;
+    --mcr-secondary-active: #2a2a2e;
+    --mcr-secondary-foreground: #d2d2d4;
+    --mcr-muted: #212124;
+    --mcr-muted-foreground: #929298;
+    --mcr-faint: #77777d;
+    --mcr-accent: #3a3a40;
+    --mcr-accent-foreground: #d2d2d4;
+    --mcr-destructive: #d9443c;
+    --mcr-destructive-foreground: #f4f4f6;
+    --mcr-warning: #d4963c;
     --mcr-success: #46c878;
-    --mcr-border: #342d30;
-    --mcr-border-strong: #433c3f;
-    --mcr-input: #21191c;
-    --mcr-ring: rgb(229 52 63 / 0.42);
-    --mcr-surface-row: #221a1e;
-    --mcr-radius: 7px;
+    --mcr-border: #0e0e10;
+    --mcr-border-strong: #46464c;
+    --mcr-input: #18181a;
+    --mcr-ring: #8a8a92;
+    --mcr-surface-row: #18181a;
+    --mcr-radius: 2px;
     color-scheme: dark;
     font-family: var(--mcr-font-sans);
+    font-weight: 400;
     color: var(--mcr-foreground);
   }
 
@@ -119,6 +120,11 @@
     margin: 0;
     font-size: inherit;
     font-weight: inherit;
+  }
+
+  .mcr-editor strong,
+  .mcr-editor b {
+    font-weight: 500;
   }
 
   .mcr-editor img,

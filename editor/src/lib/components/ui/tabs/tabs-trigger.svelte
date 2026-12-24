@@ -12,7 +12,7 @@
 <TabsPrimitive.Trigger
   bind:ref
   class={cn(
-    'mcr:inline-flex mcr:items-center mcr:justify-center mcr:rounded-sm mcr:px-2 mcr:py-1.5 mcr:text-[12px] mcr:font-medium mcr:text-muted-foreground mcr:transition-colors mcr:cursor-pointer mcr:hover:bg-secondary/70 mcr:hover:text-foreground mcr:focus-visible:outline-none mcr:focus-visible:ring-2 mcr:focus-visible:ring-ring mcr:data-[state=active]:bg-card mcr:data-[state=active]:text-foreground',
+    'mcr:relative mcr:inline-flex mcr:h-7 mcr:items-center mcr:justify-center mcr:gap-1.5 mcr:px-2.5 mcr:text-[12px] mcr:font-normal mcr:text-muted-foreground mcr:transition-colors mcr:cursor-pointer mcr:select-none mcr:hover:text-foreground mcr:focus-visible:outline-none mcr:focus-visible:ring-1 mcr:focus-visible:ring-ring mcr:data-[state=active]:font-medium mcr:data-[state=active]:text-foreground mcr:data-[state=active]:shadow-[inset_0_-2px_0_var(--mcr-foreground)]',
     className,
   )}
   {...restProps}

@@ -1,10 +1,6 @@
 <script lang="ts">
-  import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
-  import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
-  import FolderOpen from '@lucide/svelte/icons/folder-open';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { getEditor } from '../state/editor-view.svelte.js';
-  import { Badge } from './ui/badge/index.js';
   import Kbd from './ui/kbd.svelte';
   import { Tip } from './ui/tooltip/index.js';
 
@@ -24,15 +20,14 @@
   ] as const;
 </script>
 
-<footer data-backend={editor.replayData.backendState} class="statusbar mcr:flex mcr:h-6 mcr:items-center mcr:gap-3 mcr:border-t mcr:border-border mcr:bg-background mcr:px-2.5 mcr:text-[11px] mcr:text-muted-foreground">
+<footer data-backend={editor.replayData.backendState} class="statusbar mcr:flex mcr:h-[22px] mcr:items-center mcr:gap-3 mcr:border-t mcr:border-border mcr:bg-background mcr:px-2.5 mcr:text-[11px] mcr:text-muted-foreground">
   {#if !hasContent}
-    <span class="hints mcr:pointer-events-none mcr:flex mcr:items-center mcr:gap-2.5 mcr:whitespace-nowrap mcr:opacity-60">
+    <span class="hints mcr:pointer-events-none mcr:flex mcr:items-center mcr:gap-2.5 mcr:whitespace-nowrap mcr:opacity-70">
       {#each shortcuts as [key, label] (key)}
         <span class="mcr:inline-flex mcr:items-center mcr:gap-1"><Kbd>{key}</Kbd> {label}</span>
       {/each}
     </span>
   {/if}
-  <!-- One slot: pending operation (spinner) > message > idle shortcut strip. -->
   <button
     type="button"
     data-control="status"
@@ -45,31 +40,28 @@
     onclick={() => line.dismiss()}
   >
     {#if line.busy}
-      <LoaderCircle class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:animate-spin mcr:text-primary" />
+      <LoaderCircle class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:animate-spin mcr:text-muted-foreground" />
       <span class="mcr:truncate">{line.busy}</span>
     {:else if line.message}
-      {#if line.kind === 'error'}
-        <AlertTriangle class="mcr:h-3 mcr:w-3 mcr:shrink-0" />
-      {/if}
       <span class="mcr:truncate">{line.message}</span>
     {/if}
   </button>
   {#if exp.showStatusChip}
-    <div class="mcr:inline-flex mcr:items-center mcr:gap-1">
+    <div class="mcr:inline-flex mcr:items-center mcr:gap-2">
       <Tip text="點擊重新開啟影片輸出視窗" side="top">
         {#snippet children(props)}
           <button
             {...props}
             type="button"
             data-control="exportStatusBadge"
-            class={`mcr:inline-flex mcr:h-4 mcr:cursor-pointer mcr:items-center mcr:gap-1 mcr:rounded-full mcr:border mcr:px-2 mcr:font-mono mcr:text-[10px] mcr:font-medium mcr:transition-colors ${
+            class={`mcr:inline-flex mcr:cursor-pointer mcr:items-center mcr:gap-1 mcr:text-[11px] mcr:tabular-nums mcr:hover:underline ${
               exp.isRunning
-                ? 'mcr:border-primary/60 mcr:bg-primary-soft mcr:text-primary'
+                ? 'mcr:text-foreground'
                 : exp.job.state === 'done'
-                  ? 'mcr:border-success/60 mcr:bg-success/15 mcr:text-success'
+                  ? 'mcr:text-success'
                   : exp.job.state === 'failed'
-                    ? 'mcr:border-destructive/60 mcr:bg-destructive/15 mcr:text-destructive'
-                    : 'mcr:border-border mcr:bg-muted mcr:text-muted-foreground'
+                    ? 'mcr:text-destructive'
+                    : 'mcr:text-muted-foreground'
             }`}
             onclick={() => { editor.exportState.dialogOpen = true; }}
           >
@@ -79,10 +71,8 @@
               {/if}
               <span>輸出中{exp.stepTotal > 1 ? ` ${Math.max(1, exp.stepIndex)}/${exp.stepTotal}` : ''} {exp.job.frame}/{exp.job.frames || '…'} ({exportPct}%)</span>
             {:else if exp.job.state === 'done'}
-              <CheckCircle2 class="mcr:h-2.5 mcr:w-2.5" />
               <span>輸出完成</span>
             {:else if exp.job.state === 'failed'}
-              <AlertTriangle class="mcr:h-2.5 mcr:w-2.5" />
               <span>輸出失敗</span>
             {:else}
               <span>已取消輸出</span>
@@ -97,11 +87,10 @@
               {...props}
               type="button"
               data-control="exportStatusRevealBtn"
-              class="mcr:inline-flex mcr:h-4 mcr:cursor-pointer mcr:items-center mcr:gap-1 mcr:rounded-full mcr:border mcr:border-border mcr:bg-muted mcr:px-2 mcr:text-[10px] mcr:font-medium mcr:text-foreground mcr:transition-colors hover:mcr:bg-accent"
+              class="mcr:cursor-pointer mcr:text-[11px] mcr:text-muted-foreground mcr:hover:text-foreground mcr:hover:underline"
               onclick={() => { if (exp.primaryOutput) void editor.revealPath(exp.primaryOutput); }}
             >
-              <FolderOpen class="mcr:h-2.5 mcr:w-2.5 mcr:text-muted-foreground" />
-              <span>開啟資料夾</span>
+              開啟資料夾
             </button>
           {/snippet}
         </Tip>
@@ -111,9 +100,9 @@
   {#if editor.replayData.backendOffline}
     <Tip text="找不到本機解析服務（mc-replay-editor），無法開啟錄影或輸出；請先啟動它" side="top">
       {#snippet children(props)}
-        <Badge {...props} data-control="backendBadge" variant="danger" class="offline">
+        <span {...props} data-control="backendBadge" class="offline mcr:text-[11px] mcr:text-destructive mcr:whitespace-nowrap mcr:select-none">
           {editor.replayData.backendBadge.text}
-        </Badge>
+        </span>
       {/snippet}
     </Tip>
   {/if}

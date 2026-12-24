@@ -5,7 +5,7 @@
 //! - [`SurfaceScene`]: a cheap overview from the chunk packets' `WORLD_SURFACE`
 //!   heightmaps, used to frame the first view before block data is decoded.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use crate::protocol::{
@@ -62,6 +62,39 @@ const BLOCK_STATE_TABLES: &[(u32, &str)] = &[
     (777, include_str!("../assets/block_states/777.txt")),
     (778, include_str!("../assets/block_states/778.txt")),
 ];
+
+/// Sorted, unique namespaced block IDs for `protocol`, excluding air variants.
+/// Returns `(Some(protocol), blocks)` when `protocol` matches a bundled table, or
+/// `(None, blocks)` from the newest bundled table when `protocol` is absent or unknown.
+pub fn block_names_for_protocol(protocol: Option<u32>) -> (Option<u32>, Vec<String>) {
+    let (resolved, table) =
+        match protocol.and_then(|p| BLOCK_STATE_TABLES.iter().find(|(tp, _)| *tp == p)) {
+            Some(&(p, table)) => (Some(p), table),
+            None => (
+                None,
+                BLOCK_STATE_TABLES
+                    .last()
+                    .map(|(_, table)| *table)
+                    .unwrap_or(""),
+            ),
+        };
+    let mut names = BTreeSet::new();
+    for line in table.lines() {
+        let Some(raw) = line.split_whitespace().next() else {
+            continue;
+        };
+        let short = raw.strip_prefix("minecraft:").unwrap_or(raw);
+        if matches!(short, "air" | "cave_air" | "void_air") {
+            continue;
+        }
+        if raw.contains(':') {
+            names.insert(raw.to_owned());
+        } else {
+            names.insert(format!("minecraft:{raw}"));
+        }
+    }
+    (resolved, names.into_iter().collect())
+}
 
 /// Block-state colours and map behaviour, as exported by the mc-replay-bridge mod's `GET /palette`.
 #[derive(Debug, Clone)]

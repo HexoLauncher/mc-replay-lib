@@ -207,6 +207,8 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
       const body = route.request().postDataJSON();
       mockState.maskPosts.push(body);
       mockState.lastMask = body;
+      const hasBlocks = Boolean(body.blocks && body.blocks.mode !== 'off' && body.blocks.ids?.length > 0);
+      const hidden = (body.mode === 'off' && !hasBlocks) ? 0 : Math.max(body.boxes.length, 1) * 128;
       await route.fulfill({
         status: 200,
         headers: cors,
@@ -215,8 +217,13 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
           ok: true,
           mode: body.mode,
           boxes: body.boxes,
+          blocks: {
+            mode: body.blocks?.mode ?? 'off',
+            ids: body.blocks?.ids?.length ?? 0,
+            unknown: [],
+          },
           active: body.boxes.map((_, i) => i),
-          hidden: body.mode === 'off' ? 0 : body.boxes.length * 128,
+          hidden,
           available: true,
         }),
       });
@@ -229,6 +236,11 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
           ok: true,
           mode: mockState.lastMask.mode,
           boxes: mockState.lastMask.boxes,
+          blocks: {
+            mode: mockState.lastMask.blocks?.mode ?? 'off',
+            ids: mockState.lastMask.blocks?.ids?.length ?? 0,
+            unknown: [],
+          },
           active: [],
           hidden: 0,
           available: true,
@@ -390,6 +402,32 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
         }],
       }),
     }));
+    await page.route('**/api/blocks', route => {
+      const blocks = [
+        'minecraft:acacia_planks',
+        'minecraft:cobblestone',
+        'minecraft:cobblestone_slab',
+        'minecraft:deepslate',
+        'minecraft:dirt',
+        'minecraft:end_stone',
+        'minecraft:glass',
+        'minecraft:grass_block',
+        'minecraft:oak_log',
+        'minecraft:oak_planks',
+        'minecraft:redstone_block',
+        'minecraft:smooth_stone',
+        'minecraft:stone',
+        'minecraft:stone_bricks',
+        'minecraft:stone_slab',
+        ...Array.from({ length: 105 }, (_, i) => `minecraft:copper_block_${String(i).padStart(3, '0')}`),
+      ].sort();
+      return route.fulfill({
+        status: 200,
+        headers: cors,
+        contentType: 'application/json',
+        body: JSON.stringify({ protocol: 775, blocks }),
+      });
+    });
     await page.route('**/demo/camera_free_12s.json', route => route.fulfill({ status: 404, headers: cors, body: 'Not Found' }));
   }
 }
@@ -542,6 +580,7 @@ try {
   );
 
   // 1. Initial keyframe count, clock, and autofocus
+  await captureShot('ui-keyframes');
   const activeInsideEditor = await page.evaluate(() => Boolean(document.activeElement?.closest('.mcr-editor')));
   assert.equal(activeInsideEditor, true, 'Editor root should receive autofocus on mount');
   const initialCount = await parseKeyTotal();
@@ -672,8 +711,80 @@ try {
   assert.equal(await control('tabVideo').count(), 0, 'Reference video tab must be removed');
   await control('tabContext').click();
   await control('viewContextPane').waitFor({ state: 'visible', timeout: 2000 });
+  await captureShot('ui-context');
   await control('tabMask').click();
   await control('viewMaskPane').waitFor({ state: 'visible', timeout: 2000 });
+
+  // 7b. Block-type list: search, multi-select (stays open), shortcuts suppressed, POST /mask, remove, save, undo
+  {
+    const searchInput = control('maskBlockSearch');
+    await searchInput.click();
+    // Typing shortcut keys (g, r, i, Space) must not trigger playback or viewport modal
+    await searchInput.pressSequentially('g r i');
+    assert.equal((await control('play').textContent())?.trim(), '▶', 'Typing space in block search must not start playback');
+    await searchInput.fill('stone');
+    const stoneOpt = page.locator('[data-combobox-item][data-value="minecraft:stone"]');
+    const bricksOpt = page.locator('[data-combobox-item][data-value="minecraft:stone_bricks"]');
+    await stoneOpt.waitFor({ state: 'visible', timeout: 2000 });
+    await stoneOpt.click();
+    await bricksOpt.waitFor({ state: 'visible', timeout: 2000 });
+    await bricksOpt.click();
+    // Dropdown stays open on multi-select and first pick auto-switches block_mode to blacklist
+    await waitUntil(
+      async () => (await page.locator('[data-mask-block-mode="blacklist"]').getAttribute('data-state')) === 'on',
+      'Picking first block while off must auto-switch block_mode to blacklist',
+    );
+    await captureShot('ui-mask-blocks');
+    await page.keyboard.press('Escape');
+    await stoneOpt.waitFor({ state: 'hidden', timeout: 2000 });
+
+    await waitUntil(async () => (await control('maskBlockRow').count()) === 2, 'Two block rows must be listed');
+    await waitUntil(
+      () =>
+        mockState.lastMask.mode === 'off'
+        && mockState.lastMask.blocks?.mode === 'blacklist'
+        && mockState.lastMask.blocks?.ids?.length === 2
+        && mockState.lastMask.blocks.ids[0] === 'minecraft:stone'
+        && mockState.lastMask.blocks.ids[1] === 'minecraft:stone_bricks',
+      'POST /api/preview/mask must include blocks filter with both selected ids',
+    );
+
+    // Remove first block -> 1 row left and POST /api/preview/mask updates
+    await control('maskBlockRow').nth(0).locator('[data-control="maskBlockRemove"]').click();
+    await waitUntil(async () => (await control('maskBlockRow').count()) === 1, 'Removing one block must leave 1 row');
+    await waitUntil(
+      () =>
+        mockState.lastMask.blocks?.mode === 'blacklist'
+        && mockState.lastMask.blocks?.ids?.length === 1
+        && mockState.lastMask.blocks.ids[0] === 'minecraft:stone_bricks',
+      'POST /api/preview/mask must reflect block removal',
+    );
+
+    // Save archive -> verify save body carries block_mode & blocks
+    await menuTrigger('檔案').click();
+    await control('writeArchiveBtn').waitFor({ state: 'visible', timeout: 2000 });
+    await control('writeArchiveBtn').click();
+    await control('archiveDialog').waitFor({ state: 'visible', timeout: 2000 });
+    const blockSavesBefore = mockState.saveCalls.length;
+    await control('saveArchiveDiskBtn').click();
+    await waitUntil(() => mockState.saveCalls.length === blockSavesBefore + 1, 'Archive save must submit with block list');
+    assert.equal(mockState.saveCalls.at(-1)?.edits?.mask?.block_mode, 'blacklist');
+    assert.deepEqual(mockState.saveCalls.at(-1)?.edits?.mask?.blocks, ['minecraft:stone_bricks']);
+    await control('archiveDialog').waitFor({ state: 'hidden', timeout: 2000 });
+
+    // Undo restores the removed block
+    await page.locator('.mcr-editor').focus();
+    await page.keyboard.press('Control+z');
+    await waitUntil(async () => (await control('maskBlockRow').count()) === 2, 'Ctrl+Z must restore removed block');
+
+    // Clean up block list before subsequent box-only assertions
+    await control('maskBlockClear').click();
+    await waitUntil(async () => (await control('maskBlockRow').count()) === 0, 'Clearing block list must remove rows');
+    await page.locator('[data-mask-block-mode="off"]').click();
+    await waitUntil(() => mockState.lastMask.blocks === undefined, 'Disabling block_mode must omit blocks field from POST /mask');
+    assert.equal(await control('maskTabDot').count(), 0, 'Mask tab dot must not show when block list is off and no boxes are active');
+  }
+
   await control('tabKey').click();
   await control('viewKeyPane').waitFor({ state: 'visible', timeout: 2000 });
 
@@ -1048,6 +1159,32 @@ try {
   assert.deepEqual(pageErrors, [], `Standalone E2E page errors: ${pageErrors.join('; ')}`);
   assert.deepEqual(derivedInertWarnings, [], `Standalone E2E Svelte derived_inert warnings: ${derivedInertWarnings.join('; ')}`);
   await page.close();
+
+  // Capture ui-idle shot (no recording open, preview offline)
+  if (shotsDir) {
+    const idlePage = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
+    const cors = { 'Access-Control-Allow-Origin': origin };
+    await idlePage.route('**/api/status', route => route.fulfill({
+      status: 200,
+      headers: cors,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, has_replay: false, summary: null }),
+    }));
+    await idlePage.route('**/api/preview/status', route => route.fulfill({
+      status: 200,
+      headers: cors,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, online: false, starting: false, instance: 'mc-replay-preview', client: null }),
+    }));
+    await idlePage.route('**/demo/camera_free_12s.json', route => route.fulfill({ status: 404, headers: cors, body: 'Not Found' }));
+    await idlePage.goto(url, { waitUntil: 'load' });
+    await idlePage.waitForFunction(() => document.querySelector('.statusbar')?.dataset.backend === 'online');
+    await idlePage.evaluate(() => document.fonts.ready);
+    await nextFrames(idlePage);
+    await mkdir(shotsDir, { recursive: true });
+    await idlePage.screenshot({ path: resolve(shotsDir, 'ui-idle.png'), animations: 'disabled' });
+    await idlePage.close();
+  }
 
   // 11. Two instances keyboard isolation (host example)
   const hostPage = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });

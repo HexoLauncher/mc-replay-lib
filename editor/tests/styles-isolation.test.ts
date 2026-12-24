@@ -17,9 +17,9 @@ describe('packaged styles.css CSS isolation', () => {
     // No circular custom property self-assignments
     expect(stripped).not.toMatch(/(--mcr-[\w-]+)\s*:\s*var\(\1\)/);
 
-    // Scoped HexoLauncher defaults and mcr: prefixed utilities are present
-    expect(css).toContain('--mcr-background: #251d20');
-    expect(css).toContain('--mcr-primary: #e5343f');
+    // Scoped neutral defaults and mcr: prefixed utilities are present
+    expect(css).toContain('--mcr-background: #141416');
+    expect(css).toContain('--mcr-primary: #d9443c');
     expect(css).toContain('.mcr\\:');
   });
 });

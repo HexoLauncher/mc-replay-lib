@@ -1,14 +1,11 @@
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import Clock from '@lucide/svelte/icons/clock';
-  import Copy from '@lucide/svelte/icons/copy';
-  import Diamond from '@lucide/svelte/icons/diamond';
   import Maximize2 from '@lucide/svelte/icons/maximize-2';
   import SkipBack from '@lucide/svelte/icons/skip-back';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
   import StepBack from '@lucide/svelte/icons/step-back';
   import StepForward from '@lucide/svelte/icons/step-forward';
-  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import { hasActiveMask } from '../core/mask.js';
   import { getEditor } from '../state/editor-view.svelte.js';
   import { Button } from './ui/button/index.js';
   import { Checkbox } from './ui/checkbox/index.js';
@@ -18,24 +15,26 @@
   const editor = getEditor();
 
   const maskLaneSummary = $derived.by(() => {
-    const boxes = editor.maskDocument.schedule.boxes;
-    const mode = editor.maskDocument.schedule.mode;
-    if (!boxes.length) return '尚無遮罩盒';
-    const modeLabel = mode === 'blacklist' ? '隱藏內部' : mode === 'whitelist' ? '僅顯示內部' : '已停用';
-    return `${boxes.length} 盒 · ${modeLabel}`;
+    editor.maskDocument.revision;
+    const s = editor.maskDocument.schedule;
+    const boxes = s.boxes;
+    const blocks = s.blocks;
+    const hasBlocks = s.block_mode !== 'off' && blocks.length > 0;
+    const blockPart = hasBlocks ? `${s.block_mode === 'blacklist' ? '黑名單' : '白名單'} ${blocks.length} 種` : '';
+    const boxModeLabel = s.mode === 'blacklist' ? '隱藏內部' : s.mode === 'whitelist' ? '僅顯示內部' : '不限範圍';
+
+    if (!boxes.length && !hasBlocks) return '無遮罩';
+    if (!boxes.length && hasBlocks) return `全界 · ${blockPart}`;
+    if (boxes.length && !hasBlocks) return `${boxes.length} 盒 · ${boxModeLabel}`;
+    if (s.mode === 'off') return `全界 · ${blockPart}`;
+    if (!hasActiveMask(s)) return `${boxes.length} 盒 · 未啟用`;
+    return `${boxes.length} 盒 · ${blockPart}`;
   });
 </script>
 
-<section class="area area-timeline mcr:flex mcr:min-h-0 mcr:min-w-0 mcr:flex-col mcr:overflow-hidden mcr:rounded-sm mcr:border mcr:border-border mcr:bg-card">
-  <div class="area-header mcr:flex mcr:h-8 mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border mcr:bg-popover mcr:px-2">
-    <Tip text="時間軸">
-      {#snippet children(props)}
-        <span {...props} class="mcr:inline-flex mcr:items-center mcr:gap-1.5 mcr:px-1 mcr:text-xs mcr:font-semibold mcr:text-foreground mcr:whitespace-nowrap">
-          <Clock class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-          <span>時間軸</span>
-        </span>
-      {/snippet}
-    </Tip>
+<section class="area area-timeline mcr:flex mcr:min-h-0 mcr:min-w-0 mcr:flex-col mcr:overflow-hidden mcr:border mcr:border-border mcr:bg-card">
+  <div class="area-header mcr:flex mcr:h-7 mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border mcr:bg-popover mcr:px-2">
+    <span class="mcr:px-1 mcr:text-xs mcr:font-medium mcr:text-foreground mcr:whitespace-nowrap">時間軸</span>
 
     <Tip text="自動插入關鍵影格（Auto Keying）">
       {#snippet children(props)}
@@ -50,15 +49,15 @@
           onclick={() => editor.toggleAutoKey()}
         >
           <span
-            class={`mcr:h-2.5 mcr:w-2.5 mcr:rounded-full ${
-              editor.timeline.autoKey ? 'mcr:bg-primary-foreground' : 'mcr:bg-primary/80'
+            class={`mcr:h-2 mcr:w-2 mcr:rounded-full ${
+              editor.timeline.autoKey ? 'mcr:bg-primary-foreground' : 'mcr:bg-primary'
             }`}
           ></span>
         </Button>
       {/snippet}
     </Tip>
 
-    <div class="mcr:inline-flex mcr:items-center mcr:gap-0.5 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-row mcr:p-0.5">
+    <div class="mcr:inline-flex mcr:items-center mcr:gap-0.5 mcr:rounded-sm mcr:border mcr:border-border-strong/50 mcr:bg-input mcr:p-[2px]">
       <Tip text="跳到開頭" shortcut="Shift ←">
         {#snippet children(props)}
           <Button
@@ -94,7 +93,7 @@
           <Button
             {...props}
             data-control="play"
-            variant={editor.timeline.playing ? 'primary' : 'secondary'}
+            variant={editor.timeline.playing ? 'active' : 'secondary'}
             size="xs"
             aria-label={editor.timeline.playing ? '暫停' : '播放'}
             class="play mcr:h-5 mcr:min-w-7 mcr:px-2 mcr:text-[11px] mcr:leading-none"
@@ -140,12 +139,12 @@
       {#snippet children(props)}
         <div
           {...props}
-          class="mcr:inline-flex mcr:h-6 mcr:items-center mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-row mcr:px-2"
+          class="mcr:inline-flex mcr:h-6 mcr:items-center mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:border-border-strong/50 mcr:bg-input mcr:px-2"
         >
           <small class="mcr:text-[10px] mcr:text-muted-foreground">輸出</small>
-          <strong data-control="outputClock" class="mcr:font-mono mcr:text-[12px] mcr:font-semibold mcr:tabular-nums mcr:text-foreground">
+          <span data-control="outputClock" class="mcr:font-mono mcr:text-[12px] mcr:font-medium mcr:tabular-nums mcr:text-foreground">
             {editor.timeline.outputClock}
-          </strong>
+          </span>
         </div>
       {/snippet}
     </Tip>
@@ -156,18 +155,18 @@
           {...props}
           class={`mcr:inline-flex mcr:h-6 mcr:items-center mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:px-2 ${
             editor.timeline.overrun
-              ? 'mcr:border-destructive/70 mcr:bg-destructive/20'
-              : 'mcr:border-border mcr:bg-row'
+              ? 'mcr:border-destructive mcr:bg-destructive/15'
+              : 'mcr:border-border-strong/50 mcr:bg-input'
           }`}
         >
           <small data-control="replayClockSub" class="mcr:text-[10px] mcr:text-muted-foreground">
             {editor.timeline.replayClockSub}
           </small>
-          <strong data-control="replayClock" class="mcr:font-mono mcr:text-[12px] mcr:font-semibold mcr:tabular-nums mcr:text-foreground">
+          <span data-control="replayClock" class="mcr:font-mono mcr:text-[12px] mcr:font-medium mcr:tabular-nums mcr:text-foreground">
             {editor.timeline.replayClock}
-          </strong>
+          </span>
           {#if editor.timeline.overrun}
-            <small data-control="replayOverrun" class="mcr:text-[10px] mcr:font-medium mcr:text-destructive">超出錄影長度</small>
+            <small data-control="replayOverrun" class="mcr:text-[10px] mcr:text-destructive">超出錄影長度</small>
           {/if}
         </div>
       {/snippet}
@@ -184,8 +183,7 @@
           size="xs"
           onclick={() => editor.insertKeyAtPlayhead()}
         >
-          <Diamond class="mcr:h-3 mcr:w-3 mcr:text-primary" />
-          <span>插入</span>
+          插入
         </Button>
       {/snippet}
     </Tip>
@@ -199,8 +197,7 @@
           size="xs"
           onclick={() => editor.duplicateSelectedKey()}
         >
-          <Copy class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
-          <span>複製</span>
+          複製
         </Button>
       {/snippet}
     </Tip>
@@ -215,8 +212,7 @@
           disabled={!editor.availability.deleteKey}
           onclick={() => editor.deleteSelectedKeys()}
         >
-          <Trash2 class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
-          <span>刪除</span>
+          刪除
         </Button>
       {/snippet}
     </Tip>
@@ -247,10 +243,9 @@
   </div>
 
   <div class="area-body editor-split mcr:grid mcr:min-h-0 mcr:flex-1 mcr:grid-cols-[180px_minmax(0,1fr)]">
-    <div class="channels mcr:flex mcr:min-h-0 mcr:flex-col mcr:border-r mcr:border-border mcr:bg-muted">
-      <div class="channel-ruler mcr:h-6 mcr:shrink-0 mcr:border-b mcr:border-border mcr:bg-popover/60"></div>
-      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[34] mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-b mcr:border-border/70 mcr:px-2.5">
-        <span class="lane-icon cam mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rotate-45 mcr:rounded-[1px] mcr:bg-[#ffbe32]"></span>
+    <div class="channels mcr:flex mcr:min-h-0 mcr:flex-col mcr:border-r mcr:border-border mcr:bg-card">
+      <div class="channel-ruler mcr:h-6 mcr:shrink-0 mcr:border-b mcr:border-border mcr:bg-popover"></div>
+      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[34] mcr:items-center mcr:overflow-hidden mcr:border-b mcr:border-border mcr:px-2.5">
         <div class="mcr:min-w-0 mcr:leading-tight">
           <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">攝影機</strong>
           <small data-control="tlKeySummary" class="mcr:block mcr:truncate mcr:text-[10px] mcr:text-muted-foreground">
@@ -258,8 +253,7 @@
           </small>
         </div>
       </div>
-      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[34] mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-b mcr:border-border/70 mcr:px-2.5">
-        <span class="lane-icon rec mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rounded-full mcr:bg-[#b38ae0]"></span>
+      <div class="channel-lane mcr:flex mcr:min-h-0 mcr:flex-[34] mcr:items-center mcr:overflow-hidden mcr:border-b mcr:border-border mcr:px-2.5">
         <div class="mcr:min-w-0 mcr:leading-tight">
           <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">錄影來源</strong>
           <small data-control="tlReplaySummary" class="mcr:block mcr:truncate mcr:text-[10px] mcr:text-muted-foreground">
@@ -273,17 +267,16 @@
             {...props}
             type="button"
             data-control="tlMaskLane"
-            class="channel-lane group mcr:flex mcr:min-h-0 mcr:flex-[32] mcr:w-full mcr:cursor-pointer mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-0 mcr:bg-transparent mcr:px-2.5 mcr:text-left mcr:transition-colors mcr:hover:bg-primary-soft mcr:focus-visible:bg-primary-soft"
+            class="channel-lane group mcr:flex mcr:min-h-0 mcr:flex-[32] mcr:w-full mcr:cursor-pointer mcr:items-center mcr:gap-2 mcr:overflow-hidden mcr:border-0 mcr:bg-transparent mcr:px-2.5 mcr:text-left mcr:transition-colors mcr:hover:bg-secondary/60 mcr:focus-visible:bg-secondary/60"
             onclick={() => editor.selectPropertyTab('viewMaskPane')}
           >
-            <span class="lane-icon mask mcr:h-2 mcr:w-2 mcr:shrink-0 mcr:rounded-[2px] mcr:bg-[#ffaa40]"></span>
             <div class="mcr:min-w-0 mcr:flex-1 mcr:leading-tight">
               <strong class="mcr:block mcr:text-[11px] mcr:font-medium mcr:text-foreground">遮罩</strong>
               <small data-control="tlMaskSummary" class="mcr:block mcr:truncate mcr:text-[10px] mcr:text-muted-foreground">
                 {maskLaneSummary}
               </small>
             </div>
-            <ChevronRight class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:text-muted-foreground mcr:opacity-60 mcr:group-hover:text-primary mcr:group-hover:opacity-100" />
+            <ChevronRight class="mcr:h-3 mcr:w-3 mcr:shrink-0 mcr:text-muted-foreground mcr:opacity-60 mcr:group-hover:text-foreground mcr:group-hover:opacity-100" />
           </button>
         {/snippet}
       </Tip>

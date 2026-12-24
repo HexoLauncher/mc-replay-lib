@@ -31,6 +31,7 @@ function makeMockBackend(options?: {
   pollSequence?: ExportStatus[];
   pickDirectoryResult?: string | null;
   pickSavePathResult?: string | null;
+  legacyBridge?: boolean;
 }) {
   const maskCalls: BridgeMaskRequest[] = [];
   const startCalls: ExportRequest[] = [];
@@ -57,7 +58,21 @@ function makeMockBackend(options?: {
     },
     async setMask(payload: BridgeMaskRequest) {
       maskCalls.push(structuredClone(payload));
-      return { ok: true as const, mode: payload.mode, boxes: payload.boxes, active: [], hidden: 0, available: true };
+      return {
+        ok: true as const,
+        mode: payload.mode,
+        boxes: payload.boxes,
+        ...(options?.legacyBridge ? {} : {
+          blocks: {
+            mode: payload.blocks?.mode ?? 'off',
+            ids: payload.blocks?.ids.length ?? 0,
+            unknown: [],
+          },
+        }),
+        active: [],
+        hidden: 0,
+        available: true,
+      };
     },
     async startExport(req: ExportRequest) {
       const idx = startCalls.length;
@@ -357,6 +372,92 @@ describe('ExportState folder storage & dual-pass mask export', () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(exp.job.state).toBe('done');
     expect(exp.completedOutputs).toEqual([{ label: null, path: 'C:\\Out\\plain.mp4' }]);
+    exp.dispose();
+  });
+
+  it('runs dual-pass export for block-list-only mask, clears blocks on pass 2, and restores them', async () => {
+    vi.useFakeTimers();
+    const exp = new ExportState();
+    exp.outputDir = 'C:\\Out';
+    exp.outputName = 'blocks_only.mp4';
+    exp.maskMode = 'both';
+
+    const filterOnlyMask: MaskSchedule = {
+      mode: 'off',
+      boxes: [],
+      block_mode: 'blacklist',
+      blocks: ['minecraft:stone', 'minecraft:dirt'],
+    };
+
+    const mock = makeMockBackend({
+      pollSequence: [
+        { state: 'done', frame: 60, frames: 60, output: 'C:\\Out\\blocks_only_mask.mp4', error: null, elapsed_ms: 400 },
+        { state: 'done', frame: 60, frames: 60, output: 'C:\\Out\\blocks_only_full.mp4', error: null, elapsed_ms: 400 },
+      ],
+    });
+    const controller = new AbortController();
+
+    await exp.start({
+      backend: mock.backend,
+      signal: controller.signal,
+      track: sampleTrack,
+      markers: [],
+      maskSchedule: filterOnlyMask,
+      trackDurationMs: 4000,
+      trimStartSec: '0',
+      trimEndSec: '4',
+      pollIntervalMs: 50,
+    });
+
+    expect(exp.stepTotal).toBe(2);
+    expect(mock.maskCalls[0]).toEqual({
+      mode: 'off',
+      boxes: [],
+      blocks: { mode: 'blacklist', ids: ['minecraft:stone', 'minecraft:dirt'] },
+    });
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mock.maskCalls[1]).toEqual({ mode: 'off', boxes: [] });
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(exp.job.state).toBe('done');
+    expect(mock.maskCalls.at(-1)).toEqual({
+      mode: 'off',
+      boxes: [],
+      blocks: { mode: 'blacklist', ids: ['minecraft:stone', 'minecraft:dirt'] },
+    });
+    exp.dispose();
+  });
+
+  it('fails export when setMask payload has blocks and an old bridge omits blocks from the response', async () => {
+    const exp = new ExportState();
+    exp.outputDir = 'C:\\Out';
+    exp.outputName = 'legacy_bridge.mp4';
+    exp.maskMode = 'masked';
+
+    const mock = makeMockBackend({ legacyBridge: true });
+    const controller = new AbortController();
+
+    await exp.start({
+      backend: mock.backend,
+      signal: controller.signal,
+      track: sampleTrack,
+      markers: [],
+      maskSchedule: {
+        mode: 'blacklist',
+        boxes: sampleMask.boxes,
+        block_mode: 'blacklist',
+        blocks: ['minecraft:stone'],
+      },
+      trackDurationMs: 4000,
+      trimStartSec: '0',
+      trimEndSec: '4',
+      pollIntervalMs: 50,
+    });
+
+    expect(exp.job.state).toBe('failed');
+    expect(exp.localError).toBe('此預覽客戶端不支援方塊名單，請更新 mc-replay-bridge');
+    expect(mock.startCalls).toHaveLength(0);
     exp.dispose();
   });
 });

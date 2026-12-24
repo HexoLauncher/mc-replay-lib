@@ -25,11 +25,11 @@
   class={cn('mcr:relative mcr:flex mcr:w-full mcr:touch-none mcr:select-none mcr:items-center', className)}
   {...restProps}
 >
-  <span class="mcr:relative mcr:h-1.5 mcr:w-full mcr:grow mcr:overflow-hidden mcr:rounded-full mcr:bg-input">
-    <SliderPrimitive.Range class="mcr:absolute mcr:h-full mcr:bg-primary" />
+  <span class="mcr:relative mcr:h-1 mcr:w-full mcr:grow mcr:overflow-hidden mcr:rounded-sm mcr:bg-input">
+    <SliderPrimitive.Range class="mcr:absolute mcr:h-full mcr:bg-muted-foreground" />
   </span>
   <SliderPrimitive.Thumb
     index={0}
-    class="mcr:block mcr:h-3.5 mcr:w-3.5 mcr:rounded-full mcr:border mcr:border-primary mcr:bg-foreground mcr:shadow-sm mcr:transition-colors mcr:focus-visible:outline-none mcr:focus-visible:ring-2 mcr:focus-visible:ring-ring mcr:disabled:pointer-events-none mcr:disabled:opacity-50"
+    class="mcr:block mcr:h-3 mcr:w-3 mcr:rounded-sm mcr:border mcr:border-border-strong mcr:bg-foreground mcr:transition-colors mcr:focus-visible:outline-none mcr:focus-visible:ring-1 mcr:focus-visible:ring-ring mcr:disabled:pointer-events-none mcr:disabled:opacity-50"
   />
 </SliderPrimitive.Root>

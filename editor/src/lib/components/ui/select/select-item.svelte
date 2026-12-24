@@ -15,7 +15,7 @@
   bind:ref
   {label}
   class={cn(
-    'mcr:relative mcr:flex mcr:w-full mcr:cursor-pointer mcr:select-none mcr:items-center mcr:rounded-sm mcr:py-1.5 mcr:pl-6 mcr:pr-2 mcr:text-[12px] mcr:outline-none mcr:data-[highlighted]:bg-primary mcr:data-[highlighted]:text-primary-foreground mcr:data-[disabled]:pointer-events-none mcr:data-[disabled]:opacity-40',
+    'mcr:relative mcr:flex mcr:w-full mcr:cursor-pointer mcr:select-none mcr:items-center mcr:rounded-sm mcr:py-1 mcr:pl-6 mcr:pr-2 mcr:text-[12px] mcr:font-normal mcr:outline-none mcr:data-[highlighted]:bg-accent mcr:data-[highlighted]:text-accent-foreground mcr:data-[disabled]:pointer-events-none mcr:data-[disabled]:opacity-40',
     className,
   )}
   {...restProps}

@@ -1,11 +1,5 @@
 <script lang="ts">
-  import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
-  import CheckCircle2 from '@lucide/svelte/icons/check-circle-2';
-  import Clapperboard from '@lucide/svelte/icons/clapperboard';
-  import FolderOpen from '@lucide/svelte/icons/folder-open';
-  import Info from '@lucide/svelte/icons/info';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-  import XCircle from '@lucide/svelte/icons/x-circle';
   import { getEditor } from '../state/editor-view.svelte.js';
   import {
     formatDurationCompact,
@@ -13,7 +7,6 @@
     type ExportRangeMode,
     type ResolutionPreset,
   } from '../state/export-state.svelte.js';
-  import { Badge } from './ui/badge/index.js';
   import { Button } from './ui/button/index.js';
   import {
     Dialog,
@@ -53,11 +46,8 @@
     Math.max(1, Math.round((estimatedOutputMs / 1000) * exp.fps)),
   );
   const pct = $derived(Math.round(exp.progress * 100));
-  const hasMaskBoxes = $derived.by(() => {
-    editor.maskDocument.revision;
-    return editor.maskDocument.schedule.boxes.length > 0;
-  });
-  const plannedOutputs = $derived(exp.resolvedOutputs(hasMaskBoxes));
+  const hasMask = $derived(editor.maskDocument.isActive);
+  const plannedOutputs = $derived(exp.resolvedOutputs(hasMask));
 
   const resOptions: { value: ResolutionPreset; label: string }[] = [
     { value: '720p', label: '720p' },
@@ -90,53 +80,48 @@
 <Dialog bind:open={editor.exportState.dialogOpen}>
   <DialogContent data-control="renderDialog" class="mcr:w-[min(92vw,520px)]">
     <DialogHeader>
-      <DialogTitle class="mcr:flex mcr:items-center mcr:gap-2">
-        <Clapperboard class="mcr:h-4 mcr:w-4 mcr:text-primary" />
-        <span>算繪動畫（輸出影片）</span>
-      </DialogTitle>
+      <DialogTitle>算繪動畫（輸出影片）</DialogTitle>
       <DialogDescription>
         透過預覽客戶端將攝影機路徑與方塊遮罩算繪成影片檔。
       </DialogDescription>
     </DialogHeader>
 
     {#if showProgressView}
-      <div data-control="exportProgressView" class="mcr:flex mcr:flex-col mcr:gap-3">
-        <div class="mcr:flex mcr:items-center mcr:gap-2 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-3">
+      <div data-control="exportProgressView" class="mcr:mt-3 mcr:flex mcr:flex-col mcr:gap-3 mcr:border-t mcr:border-border mcr:pt-3">
+        <div class="mcr:flex mcr:items-center mcr:gap-2">
           {#if exp.isRunning}
-            <LoaderCircle class="mcr:h-4 mcr:w-4 mcr:shrink-0 mcr:animate-spin mcr:text-primary" />
-          {:else if exp.job.state === 'done'}
-            <CheckCircle2 class="mcr:h-4 mcr:w-4 mcr:shrink-0 mcr:text-success" />
-          {:else if exp.job.state === 'cancelled'}
-            <XCircle class="mcr:h-4 mcr:w-4 mcr:shrink-0 mcr:text-muted-foreground" />
-          {:else}
-            <AlertTriangle class="mcr:h-4 mcr:w-4 mcr:shrink-0 mcr:text-destructive" />
+            <LoaderCircle class="mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:animate-spin mcr:text-muted-foreground" />
           {/if}
-          <span data-control="exportPhaseLabel" class="mcr:text-xs mcr:font-semibold mcr:text-foreground">
+          <span data-control="exportPhaseLabel" class="mcr:text-xs mcr:font-medium mcr:text-foreground">
             {exp.phaseLabel}
           </span>
           {#if exp.stepTotal > 1}
-            <Badge data-control="exportStepBadge" variant="secondary" class="mcr:font-mono mcr:text-[10px]">
+            <span data-control="exportStepBadge" class="mcr:font-mono mcr:text-[11px] mcr:text-muted-foreground">
               {Math.max(1, exp.stepIndex)}/{exp.stepTotal}
-            </Badge>
+            </span>
           {/if}
-          <Badge
+          <span
             data-control="exportStateBadge"
-            variant={exp.job.state === 'done' ? 'online' : exp.job.state === 'failed' ? 'offline' : 'busy'}
-            class="mcr:ml-auto mcr:text-[10px]"
+            class={`mcr:ml-auto mcr:text-[11px] mcr:tabular-nums ${
+              exp.job.state === 'done'
+                ? 'mcr:text-success'
+                : exp.job.state === 'failed'
+                  ? 'mcr:text-destructive'
+                  : 'mcr:text-muted-foreground'
+            }`}
           >
             {exp.isRunning ? `${pct}%` : exp.job.state === 'done' ? '完成' : exp.job.state === 'cancelled' ? '已取消' : '失敗'}
-          </Badge>
+          </span>
         </div>
 
-        <!-- Progress bar -->
-        <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
+        <div class="mcr:flex mcr:flex-col mcr:gap-2">
           <div
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={exp.job.state === 'done' ? 100 : pct}
             data-control="exportProgressBar"
-            class="mcr:h-2 mcr:w-full mcr:overflow-hidden mcr:rounded-full mcr:border mcr:border-border mcr:bg-row"
+            class="mcr:h-1.5 mcr:w-full mcr:overflow-hidden mcr:rounded-sm mcr:bg-input"
           >
             <div
               class={`mcr:h-full mcr:transition-all mcr:duration-300 ${
@@ -144,45 +129,45 @@
                   ? 'mcr:bg-success'
                   : exp.job.state === 'failed'
                     ? 'mcr:bg-destructive'
-                    : 'mcr:bg-primary'
+                    : 'mcr:bg-foreground'
               }`}
               style={`width: ${exp.job.state === 'done' ? 100 : Math.max(exp.isRunning ? 4 : 0, pct)}%`}
             ></div>
           </div>
 
-          <div class="mcr:grid mcr:grid-cols-3 mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-row mcr:p-2 mcr:text-[11px]">
+          <div class="mcr:grid mcr:grid-cols-3 mcr:gap-2 mcr:text-[11px]">
             <div>
               <div class="mcr:text-[10px] mcr:text-muted-foreground">影格</div>
-              <div data-control="exportFrameCount" class="mcr:font-mono mcr:font-semibold mcr:tabular-nums mcr:text-foreground">
+              <div data-control="exportFrameCount" class="mcr:font-mono mcr:font-medium mcr:tabular-nums mcr:text-foreground">
                 {exp.job.frame} / {exp.job.frames || '—'}
               </div>
             </div>
             <div>
               <div class="mcr:text-[10px] mcr:text-muted-foreground">已耗時</div>
-              <div data-control="exportElapsed" class="mcr:font-mono mcr:font-semibold mcr:tabular-nums mcr:text-foreground">
+              <div data-control="exportElapsed" class="mcr:font-mono mcr:font-medium mcr:tabular-nums mcr:text-foreground">
                 {formatDurationCompact(exp.job.elapsed_ms)}
               </div>
             </div>
             <div>
               <div class="mcr:text-[10px] mcr:text-muted-foreground">預估剩餘</div>
-              <div data-control="exportEta" class="mcr:font-mono mcr:font-semibold mcr:tabular-nums mcr:text-foreground">
+              <div data-control="exportEta" class="mcr:font-mono mcr:font-medium mcr:tabular-nums mcr:text-foreground">
                 {exp.job.state === 'done' ? '0:00' : formatDurationCompact(exp.etaMs)}
               </div>
             </div>
           </div>
         </div>
 
-        <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-muted mcr:px-2.5 mcr:py-2 mcr:text-[11px]">
-          <div class="mcr:text-[10px] mcr:text-muted-foreground">
+        <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:border-t mcr:border-border mcr:pt-2.5 mcr:text-[11px]">
+          <div class="mcr:text-[11px] mcr:text-muted-foreground">
             {exp.job.state === 'done' && exp.completedOutputs.length > 1 ? '已完成輸出檔案' : '輸出檔案'}
           </div>
           {#if exp.job.state === 'done' && exp.completedOutputs.length > 0}
             <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
               {#each exp.completedOutputs as item, idx (item.path + idx)}
-                <div class="mcr:flex mcr:items-center mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-border/70 mcr:bg-row mcr:px-2 mcr:py-1.5">
+                <div class="mcr:flex mcr:items-center mcr:gap-2 mcr:border-b mcr:border-border/60 mcr:py-1 last:mcr:border-b-0">
                   <div class="mcr:min-w-0 mcr:flex-1">
                     {#if item.label}
-                      <div class="mcr:text-[10px] mcr:font-medium mcr:text-muted-foreground">{item.label}</div>
+                      <div class="mcr:text-[10px] mcr:text-muted-foreground">{item.label}</div>
                     {/if}
                     <div data-control="exportResultPath" class="mcr:break-all mcr:font-mono mcr:text-[11px] mcr:text-foreground">
                       {item.path}
@@ -198,8 +183,7 @@
                       class="mcr:shrink-0"
                       onclick={() => void editor.revealPath(item.path)}
                     >
-                      <FolderOpen class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
-                      <span>開啟資料夾</span>
+                      開啟資料夾
                     </Button>
                   {/if}
                 </div>
@@ -219,8 +203,7 @@
                   class="mcr:shrink-0"
                   onclick={() => void editor.revealPath(exp.job.output || exp.outputPath)}
                 >
-                  <FolderOpen class="mcr:h-3 mcr:w-3 mcr:text-muted-foreground" />
-                  <span>開啟資料夾</span>
+                  開啟資料夾
                 </Button>
               {/if}
             </div>
@@ -228,15 +211,12 @@
         </div>
 
         {#if exp.job.state === 'failed' && (exp.job.error || exp.localError)}
-          <div
-            data-control="exportError"
-            class="mcr:rounded-sm mcr:border mcr:border-destructive/60 mcr:bg-destructive/15 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:text-destructive"
-          >
+          <div data-control="exportError" class="mcr:text-[11px] mcr:text-destructive">
             {exp.job.error || exp.localError}
           </div>
         {/if}
 
-        <DialogFooter>
+        <DialogFooter class="mcr:border-t mcr:border-border mcr:pt-3">
           {#if exp.isRunning}
             <Button
               data-control="exportBackgroundBtn"
@@ -276,11 +256,10 @@
         </DialogFooter>
       </div>
     {:else}
-      <form data-control="renderForm" class="mcr:flex mcr:flex-col mcr:gap-3" onsubmit={handleSubmit}>
-        <!-- Output folder & filename -->
-        <div class="mcr:flex mcr:flex-col mcr:gap-2">
+      <form data-control="renderForm" class="mcr:mt-3 mcr:flex mcr:flex-col mcr:gap-3" onsubmit={handleSubmit}>
+        <div class="mcr:flex mcr:flex-col mcr:gap-2 mcr:border-t mcr:border-border mcr:pt-3">
           <div class="mcr:flex mcr:flex-col mcr:gap-1">
-            <Label for={editor.id('exportOutputDir')} class="mcr:text-[12px] mcr:text-muted-foreground">輸出資料夾</Label>
+            <Label for={editor.id('exportOutputDir')} class="mcr:text-[11px] mcr:text-muted-foreground">輸出資料夾</Label>
             <div class="mcr:flex mcr:items-center mcr:gap-1.5">
               <Input
                 id={editor.id('exportOutputDir')}
@@ -289,7 +268,7 @@
                 placeholder="C:\Videos"
                 value={exp.outputDir}
                 oninput={e => exp.setOutputDir((e.currentTarget as HTMLInputElement).value)}
-                class="mcr:flex-1 mcr:font-mono mcr:text-[12px]"
+                class="mcr:h-7 mcr:flex-1 mcr:font-mono mcr:text-[12px]"
               />
               {#if editor.canPickDirectory}
                 <Button
@@ -299,15 +278,14 @@
                   size="sm"
                   onclick={() => void editor.pickExportDirectory()}
                 >
-                  <FolderOpen class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-                  <span>選擇資料夾…</span>
+                  選擇資料夾…
                 </Button>
               {/if}
             </div>
           </div>
 
           <div class="mcr:flex mcr:flex-col mcr:gap-1">
-            <Label for={editor.id('exportOutputName')} class="mcr:text-[12px] mcr:text-muted-foreground">檔名 (.mp4)</Label>
+            <Label for={editor.id('exportOutputName')} class="mcr:text-[11px] mcr:text-muted-foreground">檔名 (.mp4)</Label>
             <div class="mcr:flex mcr:items-center mcr:gap-1.5">
               <Input
                 id={editor.id('exportOutputName')}
@@ -316,7 +294,7 @@
                 required
                 placeholder="replay.mp4"
                 bind:value={editor.exportState.outputName}
-                class="mcr:flex-1 mcr:font-mono mcr:text-[12px]"
+                class="mcr:h-7 mcr:flex-1 mcr:font-mono mcr:text-[12px]"
               />
               {#if editor.canPickSavePath}
                 <Button
@@ -326,17 +304,16 @@
                   size="sm"
                   onclick={() => void editor.pickExportPath()}
                 >
-                  <FolderOpen class="mcr:h-3.5 mcr:w-3.5 mcr:text-muted-foreground" />
-                  <span>瀏覽…</span>
+                  瀏覽…
                 </Button>
               {/if}
             </div>
           </div>
         </div>
 
-        {#if hasMaskBoxes}
-          <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2.5">
-            <Label class="mcr:text-[11px] mcr:font-semibold mcr:text-foreground">遮罩輸出</Label>
+        {#if hasMask}
+          <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:border-t mcr:border-border mcr:pt-2.5">
+            <Label class="mcr:text-[11px] mcr:font-medium mcr:text-foreground">遮罩輸出</Label>
             <ToggleGroup
               data-control="exportMaskMode"
               value={exp.maskMode}
@@ -352,7 +329,7 @@
               {/each}
             </ToggleGroup>
             {#if plannedOutputs.length > 0}
-              <div data-control="exportResolvedOutputs" class="mcr:flex mcr:flex-col mcr:gap-0.5 mcr:rounded-sm mcr:bg-row mcr:px-2 mcr:py-1.5 mcr:font-mono mcr:text-[10px] mcr:text-muted-foreground">
+              <div data-control="exportResolvedOutputs" class="mcr:flex mcr:flex-col mcr:gap-0.5 mcr:font-mono mcr:text-[10px] mcr:text-muted-foreground">
                 {#each plannedOutputs as item (item.path)}
                   <div class="mcr:break-all">
                     {#if item.label}<span class="mcr:mr-1.5 mcr:font-sans mcr:text-foreground">{item.label}：</span>{/if}{item.path}
@@ -363,9 +340,8 @@
           </div>
         {/if}
 
-        <!-- Resolution -->
-        <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2.5">
-          <Label class="mcr:text-[11px] mcr:font-semibold mcr:text-foreground">解析度</Label>
+        <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:border-t mcr:border-border mcr:pt-2.5">
+          <Label class="mcr:text-[11px] mcr:font-medium mcr:text-foreground">解析度</Label>
           <ToggleGroup
             data-control="exportResPreset"
             value={exp.resolutionPreset}
@@ -391,7 +367,7 @@
                 max="7680"
                 step="2"
                 value={exp.width}
-                class="mcr:h-7 mcr:flex-1 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
+                class="mcr:flex-1 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
                 onchange={e => exp.setCustomDimension('width', Number((e.currentTarget as HTMLInputElement).value))}
               />
             </div>
@@ -405,17 +381,16 @@
                 max="4320"
                 step="2"
                 value={exp.height}
-                class="mcr:h-7 mcr:flex-1 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
+                class="mcr:flex-1 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
                 onchange={e => exp.setCustomDimension('height', Number((e.currentTarget as HTMLInputElement).value))}
               />
             </div>
           </div>
         </div>
 
-        <!-- FPS & Range -->
-        <div class="mcr:grid mcr:grid-cols-2 mcr:gap-2.5">
-          <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2.5">
-            <Label class="mcr:text-[11px] mcr:font-semibold mcr:text-foreground">影格率 (FPS)</Label>
+        <div class="mcr:grid mcr:grid-cols-2 mcr:gap-3 mcr:border-t mcr:border-border mcr:pt-2.5">
+          <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
+            <Label class="mcr:text-[11px] mcr:font-medium mcr:text-foreground">影格率 (FPS)</Label>
             <ToggleGroup
               data-control="exportFps"
               value={String(exp.fps)}
@@ -433,8 +408,8 @@
             </ToggleGroup>
           </div>
 
-          <div class="mcr:flex mcr:flex-col mcr:gap-1.5 mcr:rounded-md mcr:border mcr:border-border mcr:bg-muted mcr:p-2.5">
-            <Label class="mcr:text-[11px] mcr:font-semibold mcr:text-foreground">輸出區間</Label>
+          <div class="mcr:flex mcr:flex-col mcr:gap-1.5">
+            <Label class="mcr:text-[11px] mcr:font-medium mcr:text-foreground">輸出區間</Label>
             <ToggleGroup
               data-control="exportRangeMode"
               value={exp.rangeMode}
@@ -453,9 +428,9 @@
         </div>
 
         {#if exp.rangeMode === 'custom'}
-          <div class="mcr:grid mcr:grid-cols-2 mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-row mcr:p-2">
-            <div class="mcr:flex mcr:flex-col mcr:gap-1">
-              <Label for={editor.id('exportCustomStart')} class="mcr:text-[11px] mcr:text-muted-foreground">起始（秒）</Label>
+          <div class="mcr:grid mcr:grid-cols-2 mcr:gap-2">
+            <div class="mcr:flex mcr:items-center mcr:gap-2">
+              <Label for={editor.id('exportCustomStart')} class="mcr:shrink-0 mcr:text-[11px] mcr:text-muted-foreground">起始（秒）</Label>
               <Input
                 id={editor.id('exportCustomStart')}
                 data-control="exportCustomStart"
@@ -463,11 +438,11 @@
                 min="0"
                 step="any"
                 bind:value={editor.exportState.customStartSec}
-                class="mcr:h-7 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
+                class="mcr:flex-1 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
               />
             </div>
-            <div class="mcr:flex mcr:flex-col mcr:gap-1">
-              <Label for={editor.id('exportCustomEnd')} class="mcr:text-[11px] mcr:text-muted-foreground">結束（秒）</Label>
+            <div class="mcr:flex mcr:items-center mcr:gap-2">
+              <Label for={editor.id('exportCustomEnd')} class="mcr:shrink-0 mcr:text-[11px] mcr:text-muted-foreground">結束（秒）</Label>
               <Input
                 id={editor.id('exportCustomEnd')}
                 data-control="exportCustomEnd"
@@ -475,14 +450,14 @@
                 min="0.05"
                 step="any"
                 bind:value={editor.exportState.customEndSec}
-                class="mcr:h-7 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
+                class="mcr:flex-1 mcr:text-right mcr:font-mono mcr:text-[12px] mcr:tabular-nums"
               />
             </div>
           </div>
         {:else}
-          <div class="mcr:flex mcr:items-center mcr:justify-between mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-row mcr:px-2.5 mcr:py-1.5 mcr:text-[11px] mcr:text-muted-foreground">
+          <div class="mcr:flex mcr:items-center mcr:justify-between mcr:gap-2 mcr:text-[11px] mcr:text-muted-foreground">
             <span>實際輸出範圍</span>
-            <span data-control="exportResolvedRange" class="mcr:font-mono mcr:text-foreground">
+            <span data-control="exportResolvedRange" class="mcr:tabular-nums mcr:text-foreground">
               錄影 {(resolvedRange[0] / 1000).toFixed(2)}s – {(resolvedRange[1] / 1000).toFixed(2)}s
               {#if exp.rangeMode === 'track' && Math.abs((resolvedRange[1] - resolvedRange[0]) - estimatedOutputMs) >= 50}
                 · 輸出 {(estimatedOutputMs / 1000).toFixed(2)}s
@@ -493,43 +468,31 @@
         {/if}
 
         {#if editor.preview.quickModePending}
-          <div
-            data-control="exportQuickIndexBanner"
-            class="mcr:flex mcr:items-start mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-warning/50 mcr:bg-warning/10 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:leading-snug mcr:text-foreground"
-          >
-            <Info class="mcr:mt-0.5 mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:text-warning" />
-            <span>Replay Mod 正在建立快速跳轉索引：可以直接輸出；即時預覽在索引完成後才會更新。</span>
-          </div>
+          <p data-control="exportQuickIndexBanner" class="mcr:text-[11px] mcr:leading-snug mcr:text-warning">
+            Replay Mod 正在建立快速跳轉索引：可以直接輸出；即時預覽在索引完成後才會更新。
+          </p>
         {:else if exp.quickIndexing && exp.quickIndexingDetail}
-          <div
-            data-control="exportQuickIndexDetail"
-            class="mcr:rounded-sm mcr:border mcr:border-warning/50 mcr:bg-warning/10 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:leading-snug mcr:text-foreground"
-          >
+          <p data-control="exportQuickIndexDetail" class="mcr:text-[11px] mcr:leading-snug mcr:text-warning">
             {exp.quickIndexingDetail}
-          </div>
+          </p>
         {/if}
 
-        <div class="mcr:flex mcr:items-start mcr:gap-2 mcr:rounded-sm mcr:border mcr:border-border mcr:bg-muted/70 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
-          <Info class="mcr:mt-0.5 mcr:h-3.5 mcr:w-3.5 mcr:shrink-0 mcr:text-primary" />
-          <span>開始輸出前會自動將攝影機路徑與方塊遮罩寫回錄影檔，並指示預覽客戶端重新載入錄影。</span>
-        </div>
+        <p class="mcr:border-t mcr:border-border mcr:pt-2.5 mcr:text-[11px] mcr:leading-snug mcr:text-muted-foreground">
+          開始輸出前會自動將攝影機路徑與方塊遮罩寫回錄影檔，並指示預覽客戶端重新載入錄影。
+        </p>
 
         {#if exp.localError}
-          <div
-            data-control="exportLocalError"
-            class="mcr:rounded-sm mcr:border mcr:border-destructive/60 mcr:bg-destructive/15 mcr:px-2.5 mcr:py-2 mcr:text-[11px] mcr:text-destructive"
-          >
+          <p data-control="exportLocalError" class="mcr:text-[11px] mcr:text-destructive">
             {exp.localError}
-          </div>
+          </p>
         {/if}
 
-        <DialogFooter>
+        <DialogFooter class="mcr:border-t mcr:border-border mcr:pt-3">
           <Button type="button" variant="default" size="sm" onclick={() => exp.closeDialog()}>
             取消
           </Button>
           <Button data-control="exportStartBtn" type="submit" variant="primary" size="sm">
-            <Clapperboard class="mcr:h-3.5 mcr:w-3.5" />
-            <span>開始輸出</span>
+            開始輸出
           </Button>
         </DialogFooter>
       </form>

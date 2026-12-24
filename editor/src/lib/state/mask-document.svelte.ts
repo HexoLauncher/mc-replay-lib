@@ -2,19 +2,22 @@ import {
   activeBoxes,
   cloneMaskSchedule,
   emptyMaskSchedule,
+  hasActiveMask,
+  normalizeBlockId,
+  normalizeBlockList,
   normalizeMaskBox,
   normalizeMaskSchedule,
 } from '../core/mask.js';
-import type { MaskBox, MaskMode, MaskSchedule, Vec3 } from '../types.js';
+import type { MaskBox, MaskMode, MaskSchedule, NormalizedMaskSchedule, Vec3 } from '../types.js';
 
 interface MaskHistoryEntry {
-  schedule: MaskSchedule;
+  schedule: NormalizedMaskSchedule;
   selectedId: string | null;
   stateId: number;
 }
 
 export class MaskDocument {
-  schedule = $state.raw<MaskSchedule>(emptyMaskSchedule());
+  schedule = $state.raw<NormalizedMaskSchedule>(emptyMaskSchedule());
   selectedId = $state<string | null>(null);
   #revision = $state(0);
   #currentStateId = $state(0);
@@ -51,6 +54,11 @@ export class MaskDocument {
   readonly enabledCount = $derived.by(() => {
     this.#revision;
     return this.schedule.boxes.filter(b => b.enabled).length;
+  });
+
+  readonly isActive = $derived.by(() => {
+    this.#revision;
+    return hasActiveMask(this.schedule);
   });
 
   constructor(
@@ -96,7 +104,7 @@ export class MaskDocument {
     return activeBoxes(this.schedule, replayMs);
   }
 
-  snapshot(): MaskSchedule {
+  snapshot(): NormalizedMaskSchedule {
     return cloneMaskSchedule(this.schedule);
   }
 
@@ -191,6 +199,57 @@ export class MaskDocument {
     return this.commit(before);
   }
 
+  setBlockMode(mode: MaskMode): boolean {
+    if (this.schedule.block_mode === mode) return false;
+    const before = this.snapshot();
+    this.schedule = { ...this.schedule, block_mode: mode };
+    return this.commit(before);
+  }
+
+  addBlock(rawId: string): boolean {
+    const id = normalizeBlockId(rawId);
+    if (!id || this.schedule.blocks.includes(id)) return false;
+    const before = this.snapshot();
+    const nextBlockMode: MaskMode = this.schedule.block_mode === 'off' ? 'blacklist' : this.schedule.block_mode;
+    this.schedule = {
+      ...this.schedule,
+      block_mode: nextBlockMode,
+      blocks: [...this.schedule.blocks, id],
+    };
+    return this.commit(before);
+  }
+
+  removeBlock(rawId: string): boolean {
+    const id = normalizeBlockId(rawId) ?? rawId;
+    if (!this.schedule.blocks.includes(id)) return false;
+    const before = this.snapshot();
+    this.schedule = {
+      ...this.schedule,
+      blocks: this.schedule.blocks.filter(b => b !== id),
+    };
+    return this.commit(before);
+  }
+
+  setBlocks(nextIds: readonly string[]): boolean {
+    const normalized = normalizeBlockList(nextIds);
+    const before = this.snapshot();
+    const addingFirst = this.schedule.block_mode === 'off' && this.schedule.blocks.length === 0 && normalized.length > 0;
+    const nextBlockMode: MaskMode = addingFirst ? 'blacklist' : this.schedule.block_mode;
+    this.schedule = {
+      ...this.schedule,
+      block_mode: nextBlockMode,
+      blocks: normalized,
+    };
+    return this.commit(before);
+  }
+
+  clearBlocks(): boolean {
+    if (this.schedule.blocks.length === 0) return false;
+    const before = this.snapshot();
+    this.schedule = { ...this.schedule, blocks: [] };
+    return this.commit(before);
+  }
+
   addBox(init: { min: Vec3; max: Vec3; name?: string; from_ms?: number | null; to_ms?: number | null }): MaskBox {
     const before = this.snapshot();
     const id = this.#allocateId();
@@ -207,6 +266,7 @@ export class MaskDocument {
     // Auto-switch from 'off' to 'blacklist' when adding the first mask box so the user sees an effect.
     const nextMode: MaskMode = this.schedule.mode === 'off' ? 'blacklist' : this.schedule.mode;
     this.schedule = {
+      ...this.schedule,
       mode: nextMode,
       boxes: [...this.schedule.boxes, box],
     };

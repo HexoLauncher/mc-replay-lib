@@ -19,7 +19,7 @@
     bind:ref
     {sideOffset}
     class={cn(
-      'mcr:z-50 mcr:max-w-[280px] mcr:rounded-sm mcr:border mcr:border-border-strong mcr:bg-popover mcr:px-2 mcr:py-1 mcr:text-[11px] mcr:leading-snug mcr:text-popover-foreground mcr:shadow-[0_6px_20px_#00000066]',
+      'mcr:z-50 mcr:max-w-[280px] mcr:rounded-sm mcr:border mcr:border-border-strong mcr:bg-popover mcr:px-2 mcr:py-1 mcr:text-[11px] mcr:leading-snug mcr:text-popover-foreground mcr:shadow-[0_4px_14px_#00000080]',
       className,
     )}
     {...restProps}

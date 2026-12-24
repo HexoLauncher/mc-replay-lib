@@ -7,6 +7,6 @@
 
 <DialogPrimitive.Title
   bind:ref
-  class={cn('mcr:text-[14px] mcr:font-semibold mcr:leading-tight mcr:text-foreground', className)}
+  class={cn('mcr:text-[13px] mcr:font-medium mcr:leading-tight mcr:text-foreground', className)}
   {...restProps}
 />

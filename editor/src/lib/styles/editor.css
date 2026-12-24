@@ -77,7 +77,7 @@
   height: 100%;
   display: grid;
   grid-template-columns: minmax(320px, 1fr) 4px var(--right-w);
-  grid-template-rows: 32px minmax(160px, 1fr) 4px var(--tl-h) 4px var(--graph-h) 24px;
+  grid-template-rows: 28px minmax(160px, 1fr) 4px var(--tl-h) 4px var(--graph-h) 22px;
   padding: 0 2px;
   background: var(--mcr-background);
 }
@@ -140,7 +140,7 @@
 }
 
 :where(.mcr-editor) .splitter:hover {
-  background: color-mix(in srgb, var(--mcr-primary) 55%, transparent);
+  background: var(--mcr-border-strong);
 }
 
 :where(.mcr-editor) .splitter::after {
@@ -196,8 +196,7 @@
 
 /* 6. 窄視窗響應式調整（雙實例並排或窄視窗時縮減右欄並隱藏次要提示） */
 @media (max-width: 980px) {
-  :where(.mcr-editor) .hints,
-  :where(.mcr-editor) .workspace-tabs {
+  :where(.mcr-editor) .hints {
     display: none;
   }
 

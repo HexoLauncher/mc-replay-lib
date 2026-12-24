@@ -1,6 +1,5 @@
 <script lang="ts">
   import { getEditor } from '../state/editor-view.svelte.js';
-  import { Badge } from './ui/badge/index.js';
   import { Button } from './ui/button/index.js';
   import Kbd from './ui/kbd.svelte';
   import {
@@ -16,7 +15,6 @@
   const editor = getEditor();
   const replay = $derived(editor.replayData.summary);
   const flashback = $derived(replay?.format === 'flashback');
-  /** Everything that is not in the visible meta pills: protocol, ticks, dimensions, players, markers. */
   const metaTip = $derived.by(() => {
     if (!replay) return '';
     const dims = replay.dimensions.length ? replay.dimensions.join('、') : (replay.world_name || 'overworld');
@@ -39,7 +37,6 @@
     exportFormats.find(item => item.value === editor.exportFormat)?.label ?? 'FreeCamera JSON',
   );
 
-  /** Why recording-dependent menu items are disabled ('' when they are available). */
   const archiveReason = $derived(
     editor.availability.archive
       ? ''
@@ -49,13 +46,7 @@
   let exportOpen = $state(false);
 </script>
 
-<header class="topbar mcr:flex mcr:h-8 mcr:items-center mcr:gap-2 mcr:border-b mcr:border-border mcr:bg-background mcr:px-2.5 mcr:text-xs mcr:text-foreground">
-  <Tip text="MC Replay · 攝影機編輯器">
-    {#snippet children(props)}
-      <span {...props} class="mcr:text-sm mcr:font-semibold mcr:text-primary mcr:select-none">◈</span>
-    {/snippet}
-  </Tip>
-
+<header class="topbar mcr:flex mcr:h-7 mcr:items-center mcr:gap-2 mcr:border-b mcr:border-border mcr:bg-background mcr:px-2 mcr:text-xs mcr:text-foreground">
   <div class="menubar mcr:flex mcr:items-center mcr:gap-0.5" role="menubar" aria-label="主選單">
     <DropdownMenu>
       <DropdownMenuTrigger role="menuitem">檔案</DropdownMenuTrigger>
@@ -183,7 +174,7 @@
         </div>
         <Button
           data-control="saveTrack"
-          variant="primary"
+          variant="default"
           size="sm"
           class="mcr:w-full mcr:justify-between"
           onclick={() => {
@@ -192,7 +183,7 @@
           }}
         >
           <span>匯出</span>
-          <Kbd class="mcr:border-transparent mcr:bg-black/20 mcr:text-primary-foreground">Ctrl S</Kbd>
+          <Kbd>Ctrl S</Kbd>
         </Button>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -201,27 +192,21 @@
   <input data-control="replayFile" type="file" accept=".mcpr,.zip,application/zip" hidden bind:this={editor.refs.replayFile} onchange={event => editor.recordings?.handleReplayFile(event)}>
   <input data-control="trackFile" type="file" accept=".json,application/json" hidden bind:this={editor.refs.trackFile} onchange={event => editor.recordings?.handleTrackFile(event)}>
 
-  <div class="workspace-tabs mcr:ml-1 mcr:flex mcr:items-center" aria-hidden="true">
-    <span class="mcr:rounded-sm mcr:border mcr:border-border mcr:bg-card mcr:px-2.5 mcr:py-0.5 mcr:text-[11px] mcr:font-medium mcr:text-foreground">攝影機</span>
-  </div>
-
-  <div data-control="replayMetaBar" class="scene-info mcr:ml-auto mcr:flex mcr:min-w-0 mcr:items-center mcr:gap-1.5 mcr:overflow-hidden" hidden={!replay}>
-    <img data-control="replayThumb" class="mcr:h-5 mcr:w-9 mcr:shrink-0 mcr:rounded-[4px] mcr:border mcr:border-border mcr:object-cover" alt="" hidden={!replay?.thumbnail_data_url} src={replay?.thumbnail_data_url}>
-    <Badge data-control="metaFormat" variant={flashback ? 'flashback' : 'replay'} class={flashback ? 'flashback' : ''}>
-      {replay ? (flashback ? 'Flashback' : 'Replay Mod') : '錄影'}
-    </Badge>
+  <div data-control="replayMetaBar" class="scene-info mcr:ml-auto mcr:flex mcr:min-w-0 mcr:items-center mcr:gap-2 mcr:overflow-hidden" hidden={!replay}>
+    <img data-control="replayThumb" class="mcr:h-4 mcr:w-7 mcr:shrink-0 mcr:rounded-[2px] mcr:border mcr:border-border mcr:object-cover" alt="" hidden={!replay?.thumbnail_data_url} src={replay?.thumbnail_data_url}>
     <Tip text={metaTip} side="bottom">
       {#snippet children(props)}
-        <strong {...props} data-control="metaName" class="mcr:truncate mcr:text-xs mcr:font-semibold mcr:text-foreground">
+        <span {...props} data-control="metaName" class="mcr:truncate mcr:text-xs mcr:font-medium mcr:text-foreground">
           {replay ? (replay.server_name || replay.world_name || replay.file_name) : '-'}
-        </strong>
+        </span>
       {/snippet}
     </Tip>
-    <span data-control="metaVersion" class="mcr:shrink-0 mcr:rounded-sm mcr:bg-muted mcr:px-1.5 mcr:py-0.5 mcr:text-[11px] mcr:text-muted-foreground">
-      {replay ? `MC ${replay.mc_version ?? '未知版本'}` : ''}
-    </span>
-    <span data-control="metaDuration" class="mcr:shrink-0 mcr:rounded-sm mcr:bg-muted mcr:px-1.5 mcr:py-0.5 mcr:font-mono mcr:text-[11px] mcr:text-muted-foreground">
-      {replay ? `${(replay.duration_ms / 1000).toFixed(1)} 秒` : ''}
+    <span class="mcr:shrink-0 mcr:text-[11px] mcr:text-muted-foreground">
+      <span data-control="metaFormat" class={flashback ? 'flashback' : ''}>{replay ? (flashback ? 'Flashback' : 'Replay Mod') : '錄影'}</span>
+      ·
+      <span data-control="metaVersion">{replay ? `MC ${replay.mc_version ?? '未知版本'}` : ''}</span>
+      ·
+      <span data-control="metaDuration" class="mcr:tabular-nums">{replay ? `${(replay.duration_ms / 1000).toFixed(1)} 秒` : ''}</span>
     </span>
   </div>
 </header>
