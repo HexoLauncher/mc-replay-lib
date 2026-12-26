@@ -34,6 +34,7 @@ export interface EditorBackend {
   getMask?(signal?: AbortSignal): Promise<BridgeMaskStatus>;
   setMask?(payload: BridgeMaskRequest, signal?: AbortSignal): Promise<BridgeMaskStatus>;
   getBlocks?(signal?: AbortSignal): Promise<BlocksCatalogResponse>;
+  blockIconUrl?(id: string, version?: string | null): string;
   reopenPreview?(signal?: AbortSignal): Promise<Ok<Record<string, unknown>>>;
   startExport?(request: ExportRequest, signal?: AbortSignal): Promise<Ok<{ state?: ExportStateName }>>;
   exportStatus?(signal?: AbortSignal): Promise<ExportStatus>;
@@ -133,6 +134,10 @@ export function createHttpBackend(baseUrl: string): EditorBackend {
     getMask: signal => json('/api/preview/mask', { signal }),
     setMask: (payload, signal) => json('/api/preview/mask', postJson(payload, signal)),
     getBlocks: signal => json('/api/blocks', { signal }),
+    blockIconUrl: (id, version) => {
+      const base = `${origin}/api/blocks/icon?id=${encodeURIComponent(id)}`;
+      return version ? `${base}&v=${encodeURIComponent(version)}` : base;
+    },
     reopenPreview: signal => json('/api/preview/reopen', postJson({}, signal)),
     startExport: (payload, signal) => json('/api/preview/export', postJson(payload, signal)),
     exportStatus: signal => json('/api/preview/export', { signal }),

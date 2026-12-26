@@ -9,6 +9,7 @@
   } from '../core/mask.js';
   import { getEditor } from '../state/editor-view.svelte.js';
   import type { MaskBox, MaskMode } from '../types.js';
+  import BlockIcon from './BlockIcon.svelte';
   import { Button } from './ui/button/index.js';
   import { Checkbox } from './ui/checkbox/index.js';
   import {
@@ -184,9 +185,10 @@
         {#if blockSearchResults.matches.length > 0}
           {#each blockSearchResults.matches as blockId (blockId)}
             {@const display = formatBlockDisplay(blockId)}
-            <ComboboxItem value={blockId} label={display} class="mcr:font-mono mcr:text-[11px]">
+            <ComboboxItem value={blockId} label={display} class="mcr:min-h-[24px] mcr:gap-1.5 mcr:font-mono mcr:text-[11px]">
               {#snippet children()}
-                <span class="mcr:truncate">{display}</span>
+                <BlockIcon src={editor.blockIconUrl(blockId)} />
+                <span class="mcr:min-w-0 mcr:truncate">{display}</span>
               {/snippet}
             </ComboboxItem>
           {/each}
@@ -196,15 +198,17 @@
             </div>
           {/if}
         {:else if blockSearchResults.customCandidate}
-          {@const customDisplay = formatBlockDisplay(blockSearchResults.customCandidate)}
+          {@const customId = blockSearchResults.customCandidate}
+          {@const customDisplay = formatBlockDisplay(customId)}
           <ComboboxItem
-            value={blockSearchResults.customCandidate}
+            value={customId}
             label={`加入「${customDisplay}」`}
             data-control="maskBlockCustomAdd"
-            class="mcr:text-[11px]"
+            class="mcr:min-h-[24px] mcr:gap-1.5 mcr:text-[11px]"
           >
             {#snippet children()}
-              <span class="mcr:truncate">加入「<span class="mcr:font-mono">{customDisplay}</span>」</span>
+              <BlockIcon src={editor.blockIconUrl(customId)} />
+              <span class="mcr:min-w-0 mcr:truncate">加入「<span class="mcr:font-mono">{customDisplay}</span>」</span>
             {/snippet}
           </ComboboxItem>
         {:else}
@@ -226,8 +230,9 @@
             <div
               data-control="maskBlockRow"
               data-block-id={blockId}
-              class="mcr:flex mcr:h-[22px] mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border/60 mcr:px-1 mcr:text-[11px] last:mcr:border-b-0 mcr:hover:bg-secondary/40"
+              class="mcr:flex mcr:h-[24px] mcr:shrink-0 mcr:items-center mcr:gap-1.5 mcr:border-b mcr:border-border/60 mcr:px-1 mcr:text-[11px] last:mcr:border-b-0 mcr:hover:bg-secondary/40"
             >
+              <BlockIcon src={editor.blockIconUrl(blockId)} />
               <span class="mcr:min-w-0 mcr:flex-1 mcr:truncate mcr:font-mono mcr:text-foreground">
                 {display}
               </span>

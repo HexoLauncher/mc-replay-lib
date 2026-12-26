@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::Marker;
 use crate::archive_edit::ArchiveEdits;
+use crate::block_icons::{self, BlockIconCache};
 use crate::editor_api::{EditorSession, export_camera_json, import_camera_json};
 use crate::free_camera::FreeCameraTrack;
 pub use crate::preview_clients::{PreviewClient, PreviewNeed, RecordingVersion};
@@ -48,6 +49,9 @@ pub struct EditorServerConfig {
     /// Optional provider hook notified when the open recording needs a preview client that is
     /// not yet registered or cannot be reached.
     pub preview_provider: Option<PreviewProvider>,
+    /// Optional explicit Minecraft client JAR used to render `/api/blocks/icon`.
+    /// When `None`, installed launcher JARs are discovered automatically.
+    pub client_jar: Option<PathBuf>,
     /// Internal test hook invoked inside `POST /api/replay/terrain.mesh` before meshing.
     #[doc(hidden)]
     pub on_terrain_mesh_hook: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -70,6 +74,7 @@ impl fmt::Debug for EditorServerConfig {
                 "preview_provider",
                 &self.preview_provider.as_ref().map(|_| "<callback>"),
             )
+            .field("client_jar", &self.client_jar)
             .field(
                 "on_terrain_mesh_hook",
                 &self.on_terrain_mesh_hook.as_ref().map(|_| "<hook>"),
@@ -105,6 +110,7 @@ impl Default for EditorServerConfig {
             .into(),
             preview_clients: None,
             preview_provider: None,
+            client_jar: None,
             on_terrain_mesh_hook: None,
             on_reveal_hook: None,
         }
@@ -489,12 +495,14 @@ pub fn spawn(mut config: EditorServerConfig) -> io::Result<EditorServerHandle> {
         config.preview_provider.take(),
         Arc::clone(&bridge_opened),
     );
+    let block_icons = BlockIconCache::new(config.client_jar.clone());
     let state = Arc::new(ServerState {
         config,
         session: RwLock::new(session),
         bridge_opened,
         bridge_save_lock: RwLock::new(()),
         preview: preview.clone(),
+        block_icons,
         shutdown: Arc::clone(&shutdown),
     });
     let thread = thread::Builder::new()
@@ -517,6 +525,7 @@ struct ServerState {
     /// preview frame/reopen requests cannot re-open the archive on the bridge mid-save.
     bridge_save_lock: RwLock<()>,
     preview: PreviewRegistry,
+    block_icons: BlockIconCache,
     shutdown: Arc<ShutdownState>,
 }
 
@@ -1026,6 +1035,27 @@ fn handle_api(
                 "protocol": protocol,
                 "blocks": blocks,
             })))
+        }
+        ("GET", "/api/blocks/icon") => {
+            let id = req.query.get("id").map(String::as_str).unwrap_or("");
+            block_icons::validate_block_id(id).map_err(str::to_owned)?;
+            let recording_version = server
+                .current_session()?
+                .and_then(|s| s.recording_version().minecraft);
+            match server
+                .block_icons
+                .render_svg(id, recording_version.as_deref())
+            {
+                Some(svg) => Ok(ApiReply::Binary {
+                    mime: "image/svg+xml",
+                    bytes: svg.as_ref().clone(),
+                    headers: vec![("Cache-Control", "max-age=86400".to_owned())],
+                }),
+                None => Ok(ApiReply::StatusJson(
+                    404,
+                    json!({ "ok": false, "error": format!("block icon unavailable: {id}") }),
+                )),
+            }
         }
         ("GET", "/api/status") => {
             let session = server.current_session()?;
@@ -2348,9 +2378,16 @@ impl ResponseWriter<'_> {
             503 => "Service Unavailable",
             _ => "Server Error",
         };
+        let has_cache_control = extra_headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("cache-control"));
         let mut header = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nCache-Control: no-cache\r\nConnection: close\r\n"
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n"
         );
+        if !has_cache_control {
+            header.push_str("Cache-Control: no-cache\r\n");
+        }
+        header.push_str("Connection: close\r\n");
         if status != 204 {
             header.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }

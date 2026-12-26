@@ -895,6 +895,12 @@ export class EditorView {
     return Boolean(this.#runtime?.backend.importShaderPacks);
   }
 
+  blockIconUrl(id: string): string | null {
+    const fn = this.#runtime?.backend.blockIconUrl;
+    if (!fn) return null;
+    return fn(id, this.replayData.summary?.mc_version ?? null);
+  }
+
   async pickExportPath() {
     if (!this.#runtime) return;
     await this.exportState.pickPath(this.#runtime.backend);

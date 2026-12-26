@@ -402,6 +402,24 @@ async function installMockRoutes(page, origin, useMockBackend, mockState) {
         }],
       }),
     }));
+    await page.route('**/api/blocks/icon*', route => {
+      const reqUrl = new URL(route.request().url());
+      const id = reqUrl.searchParams.get('id') ?? '';
+      if (!id.startsWith('minecraft:')) {
+        return route.fulfill({
+          status: 404,
+          headers: cors,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'block icon unavailable' }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        headers: { ...cors, 'Cache-Control': 'max-age=86400' },
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><rect width="16" height="16" fill="#888"/></svg>',
+      });
+    });
     await page.route('**/api/blocks', route => {
       const blocks = [
         'minecraft:acacia_planks',
@@ -722,10 +740,44 @@ try {
     // Typing shortcut keys (g, r, i, Space) must not trigger playback or viewport modal
     await searchInput.pressSequentially('g r i');
     assert.equal((await control('play').textContent())?.trim(), '▶', 'Typing space in block search must not start playback');
+    // Unknown-namespace custom id keeps the icon slot aligned but drops the broken <img> on 404
+    await searchInput.fill('mymod:custom_block');
+    const customOpt = control('maskBlockCustomAdd');
+    await customOpt.waitFor({ state: 'visible', timeout: 2000 });
+    const customIconSlot = customOpt.locator('[data-control="maskBlockIcon"]');
+    await customIconSlot.waitFor({ state: 'visible', timeout: 2000 });
+    await waitUntil(
+      async () => (await customIconSlot.locator('img').count()) === 0,
+      'Unknown-namespace custom block icon must drop <img> after 404 while keeping its slot',
+    );
+    assert.equal(await customIconSlot.isVisible(), true, 'Custom block icon slot must remain visible after error');
+
     await searchInput.fill('stone');
     const stoneOpt = page.locator('[data-combobox-item][data-value="minecraft:stone"]');
     const bricksOpt = page.locator('[data-combobox-item][data-value="minecraft:stone_bricks"]');
     await stoneOpt.waitFor({ state: 'visible', timeout: 2000 });
+    const stoneIconSlot = stoneOpt.locator('[data-control="maskBlockIcon"]');
+    await stoneIconSlot.waitFor({ state: 'visible', timeout: 2000 });
+    const stoneIconImg = stoneIconSlot.locator('img');
+    if (useMockBackend) {
+      await stoneIconImg.waitFor({ state: 'visible', timeout: 2000 });
+      assert.equal(await stoneIconImg.count(), 1, 'Dropdown block icon <img> must exist in mock mode');
+      const iconSrc = await stoneIconImg.getAttribute('src');
+      assert.ok(
+        iconSrc && iconSrc.includes('/api/blocks/icon?id=minecraft%3Astone'),
+        `Expected block icon src to point to /api/blocks/icon for minecraft:stone, got ${iconSrc}`,
+      );
+      await waitUntil(
+        () => stoneIconImg.evaluate(el => el.complete && el.naturalWidth > 0),
+        'Dropdown block icon image must load in mock mode',
+      );
+    } else if (await stoneIconImg.count() > 0) {
+      const iconSrc = await stoneIconImg.getAttribute('src');
+      assert.ok(
+        iconSrc && iconSrc.includes('/api/blocks/icon?id=minecraft%3Astone'),
+        `Expected block icon src to point to /api/blocks/icon for minecraft:stone, got ${iconSrc}`,
+      );
+    }
     await stoneOpt.click();
     await bricksOpt.waitFor({ state: 'visible', timeout: 2000 });
     await bricksOpt.click();
@@ -739,6 +791,16 @@ try {
     await stoneOpt.waitFor({ state: 'hidden', timeout: 2000 });
 
     await waitUntil(async () => (await control('maskBlockRow').count()) === 2, 'Two block rows must be listed');
+    const rowIconSlot = control('maskBlockRow').nth(0).locator('[data-control="maskBlockIcon"]');
+    assert.equal(await rowIconSlot.count(), 1, 'Chosen block row must include a maskBlockIcon slot');
+    if (useMockBackend) {
+      const rowIconImg = rowIconSlot.locator('img');
+      await rowIconImg.waitFor({ state: 'visible', timeout: 2000 });
+      await waitUntil(
+        () => rowIconImg.evaluate(el => el.complete && el.naturalWidth > 0),
+        'Chosen block row icon image must load in mock mode',
+      );
+    }
     await waitUntil(
       () =>
         mockState.lastMask.mode === 'off'

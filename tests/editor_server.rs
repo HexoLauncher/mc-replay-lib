@@ -1689,3 +1689,122 @@ fn blocks_endpoint_returns_sorted_unique_non_air_blocks_by_protocol() {
     let blocks_unknown = assert_valid_blocks(&v_unknown);
     assert_eq!(blocks_unknown, newest_blocks);
 }
+
+#[test]
+fn block_icon_endpoint_serves_svg_cache_control_and_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let jar_path = dir.path().join("fake-client.jar");
+    {
+        let file = fs::File::create(&jar_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&16u32.to_be_bytes());
+        png.extend_from_slice(&16u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0xAE, 0x42, 0x60, 0x82]);
+
+        let entries: &[(&str, &[u8])] = &[
+            (
+                "assets/minecraft/items/stone.json",
+                br#"{"model":{"type":"minecraft:model","model":"minecraft:block/stone"}}"#,
+            ),
+            (
+                "assets/minecraft/models/block/stone.json",
+                br##"{
+                    "textures":{"all":"minecraft:block/stone"},
+                    "elements":[{
+                        "from":[0,0,0],"to":[16,16,16],
+                        "faces":{
+                            "up":{"texture":"#all"},
+                            "north":{"texture":"#all"},
+                            "east":{"texture":"#all"}
+                        }
+                    }]
+                }"##,
+            ),
+            ("assets/minecraft/textures/block/stone.png", &png),
+        ];
+        for (name, bytes) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let server = spawn(EditorServerConfig {
+        client_jar: Some(jar_path),
+        ..api_only()
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    // Valid block icon -> 200 image/svg+xml + single Cache-Control: max-age=86400
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /api/blocks/icon?id=minecraft%3Astone&v=1.21.4 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = std::str::from_utf8(&raw[..split]).unwrap();
+    let body = std::str::from_utf8(&raw[split + 4..]).unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    let cc_headers: Vec<&str> = head
+        .lines()
+        .filter(|l| l.to_ascii_lowercase().starts_with("cache-control:"))
+        .collect();
+    assert_eq!(cc_headers, vec!["Cache-Control: max-age=86400"]);
+    assert!(
+        head.lines()
+            .any(|l| l.eq_ignore_ascii_case("Content-Type: image/svg+xml"))
+    );
+    assert!(body.starts_with("<svg ") && body.contains("data:image/png;base64,"));
+
+    // Invalid IDs -> 400 JSON
+    for bad in [
+        "/api/blocks/icon",
+        "/api/blocks/icon?id=stone",
+        "/api/blocks/icon?id=minecraft:..%2Fsecret",
+        "/api/blocks/icon?id=Minecraft:stone",
+    ] {
+        let resp = request(addr, "GET", bad, &[]);
+        assert_eq!(resp.status, 400, "{bad}");
+        let v: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(v["ok"], false);
+    }
+
+    // Missing block -> 404 JSON
+    let miss = request(addr, "GET", "/api/blocks/icon?id=minecraft%3Aunknown_block", &[]);
+    assert_eq!(miss.status, 404);
+    let miss_json: Value = serde_json::from_slice(&miss.body).unwrap();
+    assert_eq!(miss_json["ok"], false);
+    assert_eq!(miss.header("cache-control"), Some("no-cache"));
+
+    // Server with nonexistent explicit jar -> 404 JSON
+    let no_jar_server = spawn(EditorServerConfig {
+        client_jar: Some(dir.path().join("does-not-exist.jar")),
+        ..api_only()
+    })
+    .unwrap();
+    let no_jar = request(
+        no_jar_server.local_addr(),
+        "GET",
+        "/api/blocks/icon?id=minecraft%3Astone",
+        &[],
+    );
+    assert_eq!(no_jar.status, 404);
+    let no_jar_json: Value = serde_json::from_slice(&no_jar.body).unwrap();
+    assert_eq!(no_jar_json["ok"], false);
+}

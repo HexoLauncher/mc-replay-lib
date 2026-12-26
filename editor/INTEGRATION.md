@@ -155,7 +155,7 @@ export interface ReplayEditorProps {
 }
 ```
 
-- `backend`：與本地 Rust server 溝通的介面，可用 `createHttpBackend(baseUrl)` 建立；內含預覽遮罩、方塊清單與影片輸出代理方法（`getMask`、`setMask`、`getBlocks`、`reopenPreview`、`startExport`、`exportStatus`、`cancelExport`）。`getBlocks` 與 `demoTrack` 為可選方法，未實作或請求失敗時，方塊名單仍支援手動輸入方塊 ID，而 `demoTrack` 在 `/demo/camera_free_12s.json` 回傳 404（例如 `demo_root: None`）時會自動改用套件內建的 `camera_free_12s.json`。另提供可選的 `pickSavePath?(suggestedPath: string): Promise<string | null>`，宿主（例如 Tauri 透過 `@tauri-apps/plugin-dialog`）覆寫後，「算繪動畫…」對話框的輸出路徑欄會顯示「瀏覽…」按鈕。
+- `backend`：與本地 Rust server 溝通的介面，可用 `createHttpBackend(baseUrl)` 建立；內含預覽遮罩、方塊清單與影片輸出代理方法（`getMask`、`setMask`、`getBlocks`、`blockIconUrl`、`reopenPreview`、`startExport`、`exportStatus`、`cancelExport`）。`getBlocks`、`blockIconUrl` 與 `demoTrack` 為可選方法：未實作或請求失敗時，方塊名單仍支援手動輸入方塊 ID，且方塊圖示槽位會保持空白對齊；`createHttpBackend` 的 `blockIconUrl(id, version?)` 會指向本地端點 `GET /api/blocks/icon?id=<ns:block>&v=<mc_version>`（由本機已安裝的 Minecraft client JAR 即時繪製自含式 SVG 並快取，找不到或無可繪模型時回傳 404），`demoTrack` 在 `/demo/camera_free_12s.json` 回傳 404（例如 `demo_root: None`）時會自動改用套件內建的 `camera_free_12s.json`。另提供可選的 `pickSavePath?(suggestedPath: string): Promise<string | null>`，宿主（例如 Tauri 透過 `@tauri-apps/plugin-dialog`）覆寫後，「算繪動畫…」對話框的輸出路徑欄會顯示「瀏覽…」按鈕。
 - `recordingPath?`：掛載時自動呼叫後端開啟指定錄影檔；省略時沿用後端既有 session 摘要。
 - `storageKey?`：版面與視埠設定的 `localStorage` 前綴；省略時使用該實例記憶體設定。
 - `autofocus?`：預設為 `true`，掛載後以 `preventScroll: true` 聚焦編輯器根節點，使載入完成即可按 `Space` 等快捷鍵操作；多實例並排時設為 `false` 以免搶奪焦點。宿主焦點於外部控制項時仍不攔截快捷鍵。

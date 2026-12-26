@@ -13,6 +13,7 @@ use thiserror::Error;
 use zip::ZipArchive;
 
 pub mod archive_edit;
+pub mod block_icons;
 pub mod camera;
 pub mod editor_api;
 pub mod editor_server;

@@ -152,3 +152,19 @@ test('getBlocks fetches /api/blocks catalog', async () => {
     blocks: ['minecraft:acacia_button', 'minecraft:stone'],
   });
 });
+
+test('blockIconUrl formats /api/blocks/icon URLs with encoded id and optional version', () => {
+  const loopback = createHttpBackend('http://127.0.0.1:7878/');
+  const sameOrigin = createHttpBackend('');
+
+  expect(loopback.blockIconUrl?.('minecraft:stone', '1.21.4'))
+    .toBe('http://127.0.0.1:7878/api/blocks/icon?id=minecraft%3Astone&v=1.21.4');
+  expect(loopback.blockIconUrl?.('mod_a:sub/block', '26.1.2'))
+    .toBe('http://127.0.0.1:7878/api/blocks/icon?id=mod_a%3Asub%2Fblock&v=26.1.2');
+  expect(loopback.blockIconUrl?.('minecraft:grass_block', null))
+    .toBe('http://127.0.0.1:7878/api/blocks/icon?id=minecraft%3Agrass_block');
+  expect(sameOrigin.blockIconUrl?.('minecraft:oak_planks'))
+    .toBe('/api/blocks/icon?id=minecraft%3Aoak_planks');
+  expect(sameOrigin.blockIconUrl?.('minecraft:oak_planks', '1.20.1'))
+    .toBe('/api/blocks/icon?id=minecraft%3Aoak_planks&v=1.20.1');
+});
